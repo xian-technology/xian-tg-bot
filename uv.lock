@@ -1457,7 +1457,7 @@ provides-extras = ["hybrid"]
 
 [[package]]
 name = "xian-tech-py"
-version = "0.6.0"
+version = "0.7.0"
 source = { editable = "../xian-py" }
 dependencies = [
     { name = "aiohttp" },
