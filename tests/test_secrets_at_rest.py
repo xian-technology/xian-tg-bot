@@ -13,7 +13,7 @@ import constants
 from config import ConfigManager
 from credentials import SecretError, read_secret
 from plugin import TGBFPlugin
-from wallet_crypto import WalletCipher, WalletKeyError, encrypt_plaintext_wallets
+from wallet_crypto import WalletCipher, WalletKeyError, validate_wallet_storage
 
 ROOT = Path(__file__).parents[1]
 KEY_HEX = "11" * 32
@@ -97,7 +97,7 @@ async def test_wallet_access_fails_closed_without_key(db_plugin: TGBFPlugin) -> 
     assert await raw_wallet_rows(db_plugin) == []
 
 
-def legacy_db(path: Path, rows: list[tuple[int, str, str]]) -> None:
+def create_wallet_db(path: Path, rows: list[tuple[int, str, str]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(path) as conn:
         conn.execute((ROOT / "res" / "create_wallets.sql").read_text())
@@ -112,47 +112,23 @@ def stored_keys(path: Path) -> dict[int, str]:
     return rows
 
 
-async def test_plaintext_rows_are_migrated_once(tmp_path: Path) -> None:
+async def test_startup_validation_rejects_plaintext_without_rewriting_rows(tmp_path: Path) -> None:
     cipher = WalletCipher.from_hex(KEY_HEX)
-    first, second = Wallet("1" * 64), Wallet("2" * 64)
+    wallet = Wallet("1" * 64)
     db = tmp_path / "global.db"
-    legacy_db(db, [
-        (1, first.public_key, first.private_key),
-        (2, second.public_key, cipher.encrypt(2, second.private_key)),
+    encrypted = cipher.encrypt(1, wallet.private_key)
+    create_wallet_db(db, [
+        (1, wallet.public_key, encrypted),
+        (2, wallet.public_key, wallet.private_key),
     ])
 
-    assert await encrypt_plaintext_wallets(db, cipher) == 1
-    migrated = stored_keys(db)
-    assert all(WalletCipher.is_encrypted(value) for value in migrated.values())
-    assert cipher.decrypt(1, migrated[1]) == first.private_key
-    assert cipher.decrypt(2, migrated[2]) == second.private_key
-    assert await encrypt_plaintext_wallets(db, cipher) == 0
-    assert stored_keys(db) == migrated
+    with pytest.raises(WalletKeyError, match="user 2 is not encrypted"):
+        await validate_wallet_storage(db, cipher)
+    assert stored_keys(db) == {1: encrypted, 2: wallet.private_key}
 
 
-async def test_migration_refuses_a_key_that_does_not_open_existing_rows(tmp_path: Path) -> None:
-    first, second = Wallet("1" * 64), Wallet("2" * 64)
-    db = tmp_path / "global.db"
-    legacy_db(db, [
-        (1, first.public_key, first.private_key),
-        (2, second.public_key, WalletCipher.from_hex(KEY_HEX).encrypt(2, second.private_key)),
-    ])
-    before = stored_keys(db)
-    with pytest.raises(WalletKeyError):
-        await encrypt_plaintext_wallets(db, WalletCipher.from_hex(OTHER_KEY_HEX))
-    assert stored_keys(db) == before
-
-
-async def test_migration_rejects_rows_that_are_not_private_keys(tmp_path: Path) -> None:
-    db = tmp_path / "global.db"
-    legacy_db(db, [(1, "addr", "not-a-key")])
-    with pytest.raises(WalletKeyError, match="user 1"):
-        await encrypt_plaintext_wallets(db, WalletCipher.from_hex(KEY_HEX))
-    assert stored_keys(db) == {1: "not-a-key"}
-
-
-async def test_migration_without_database_is_a_no_op(tmp_path: Path) -> None:
-    assert await encrypt_plaintext_wallets(tmp_path / "missing.db", WalletCipher.from_hex(KEY_HEX)) == 0
+async def test_validation_without_database_is_a_no_op(tmp_path: Path) -> None:
+    await validate_wallet_storage(tmp_path / "missing.db", WalletCipher.from_hex(KEY_HEX))
     assert not (tmp_path / "missing.db").exists()
 
 
@@ -168,17 +144,18 @@ async def test_bot_refuses_to_start_without_wallet_key(tmp_path: Path, monkeypat
     bot.load_plugins.assert_not_awaited()
 
 
-async def test_bot_startup_encrypts_existing_wallets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_bot_starts_with_an_encrypted_wallet(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from main import TelegramBot
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("XIAN_BOT_WALLET_KEY", KEY_HEX)
     wallet = Wallet("1" * 64)
     db = tmp_path / constants.DIR_DAT / constants.FILE_DAT
-    legacy_db(db, [(1, wallet.public_key, wallet.private_key)])
+    encrypted = WalletCipher.from_hex(KEY_HEX).encrypt(1, wallet.private_key)
+    create_wallet_db(db, [(1, wallet.public_key, encrypted)])
     bot = TelegramBot()
     assert await bot.prepare_wallet_storage()
-    assert WalletCipher.from_hex(KEY_HEX).decrypt(1, stored_keys(db)[1]) == wallet.private_key
+    assert stored_keys(db) == {1: encrypted}
 
 
 # --- backups --------------------------------------------------------------
@@ -266,7 +243,7 @@ async def test_bot_refuses_to_start_with_a_key_that_does_not_open_wallets(
     monkeypatch.setenv("XIAN_BOT_WALLET_KEY", OTHER_KEY_HEX)
     wallet = Wallet("1" * 64)
     db = tmp_path / constants.DIR_DAT / constants.FILE_DAT
-    legacy_db(db, [(1, wallet.public_key, WalletCipher.from_hex(KEY_HEX).encrypt(1, wallet.private_key))])
+    create_wallet_db(db, [(1, wallet.public_key, WalletCipher.from_hex(KEY_HEX).encrypt(1, wallet.private_key))])
     bot = TelegramBot()
     assert not await bot.prepare_wallet_storage()
     assert bot.wallet_cipher is None

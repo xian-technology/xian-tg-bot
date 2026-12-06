@@ -20,7 +20,6 @@ from nacl.bindings import (
 )
 from nacl.exceptions import CryptoError
 from nacl.utils import random as random_bytes
-from xian_py.wallet import Wallet
 
 from credentials import WALLET_KEY, read_secret
 
@@ -80,33 +79,19 @@ def load_wallet_cipher() -> WalletCipher | None:
     return WalletCipher.from_hex(key) if key is not None else None
 
 
-async def encrypt_plaintext_wallets(db_path: Path, cipher: WalletCipher) -> int:
-    """Encrypt legacy plaintext rows in one transaction; return how many changed.
-
-    Every already-encrypted row must open with ``cipher``, so a wrong or rotated
-    key is refused before anything is written.
-    """
+async def validate_wallet_storage(db_path: Path, cipher: WalletCipher) -> None:
+    """Verify that every stored wallet opens with the configured key."""
     if not await asyncio.to_thread(db_path.is_file):
-        return 0
+        return
 
-    async with aiosqlite.connect(db_path) as con:
-        await con.execute("BEGIN IMMEDIATE")
-        try:
-            table = await (await con.execute(
-                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'wallets'"
-            )).fetchone()
-            rows = await (await con.execute("SELECT user_id, privkey FROM wallets")).fetchall() if table else []
-            updates = []
-            for user_id, stored in rows:
-                if WalletCipher.is_encrypted(stored):
-                    cipher.decrypt(user_id, stored)
-                elif Wallet.is_valid_key(stored):
-                    updates.append((cipher.encrypt(user_id, stored), user_id))
-                else:
-                    raise WalletKeyError(f"Wallet of user {user_id} holds no valid private key")
-            await con.executemany("UPDATE wallets SET privkey = ? WHERE user_id = ?", updates)
-            await con.commit()
-        except BaseException:
-            await con.rollback()
-            raise
-    return len(updates)
+    resolved_path = await asyncio.to_thread(db_path.resolve)
+    async with aiosqlite.connect(resolved_path.as_uri() + "?mode=ro", uri=True) as con:
+        async with con.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'wallets'"
+        ) as table:
+            if await table.fetchone() is None:
+                return
+
+        async with con.execute("SELECT user_id, privkey FROM wallets") as rows:
+            async for user_id, stored in rows:
+                cipher.decrypt(user_id, stored)
