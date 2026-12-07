@@ -5,7 +5,7 @@ from telegram.ext import CallbackContext, CommandHandler
 
 import constants as con
 import dex_pairs
-from dex_candles import DaySummary, Timeframe, market, request_or_reply
+from dex_candles import Timeframe, market, request_or_reply
 from logging_setup import error_context
 from plugin import TGBFPlugin
 from utils import utc_now
@@ -53,16 +53,22 @@ class Price(TGBFPlugin):
         price_change = current_price - first_price
         price_change_pct = (price_change / first_price) * 100
         direction = con.GREEN if price_change >= 0 else con.RED
-        day = data.day or DaySummary(volume=0, high=current_price, low=current_price)
+        day = data.day
 
         lines = [
             f"{direction} <b>{pair_name}</b> {timeframe}\n",
             f"<code>Price:         {current_price:.6f} {quote_symbol}</code>",
             f"<code>Change:       {price_change:+.6f} {quote_symbol} ({price_change_pct:+.2f}%)</code>",
-            f"<code>24h High:      {day.high:.6f} {quote_symbol}</code>",
-            f"<code>24h Low:       {day.low:.6f} {quote_symbol}</code>",
-            f"<code>24h Volume:    {day.volume:.2f} {base_symbol}</code>",
         ]
+        if day is None:
+            lines.append("<code>24h High/Low:  No trades</code>")
+        else:
+            lines.extend([
+                f"<code>24h High:      {day.high:.6f} {quote_symbol}</code>",
+                f"<code>24h Low:       {day.low:.6f} {quote_symbol}</code>",
+            ])
+        volume_24h = day.volume if day else 0
+        lines.append(f"<code>24h Volume:    {volume_24h:.2f} {base_symbol}</code>")
         if base_symbol == 'XIAN':
             lines.append(f"<code>Market Cap:    {current_price * XIAN_TOTAL_SUPPLY:,.0f} {quote_symbol}</code>")
         return "\n".join(lines)

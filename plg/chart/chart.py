@@ -186,6 +186,7 @@ class Chart(TGBFPlugin):
             await self.reply_chart(update.message, *request)
         except Exception as e:
             self.log.bind(**error_context(e), handler='chart_callback').error('Chart callback failed')
+            await update.message.reply_text(f"{con.ERROR} Unable to fetch the chart.")
 
     async def reply_chart(self, message, base_symbol: str, quote_symbol: str, timeframe: Timeframe):
         pair_name = f"{base_symbol}-{quote_symbol}"

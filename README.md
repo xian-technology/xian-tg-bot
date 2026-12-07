@@ -189,6 +189,8 @@ rendering with Kaleido 1.x requires Chrome; install it with
 
 `price` and `chart` read pair-filtered candles from the node's BDS `dex_candles`
 query (`dex_candles.py`) and follow its cursor across the requested time window.
+`price` reports when there were no trades in the last 24 hours, even if the
+selected window includes older trades.
 The configured node must run with BDS enabled. Pair and token symbols come
 from BDS GraphQL.
 

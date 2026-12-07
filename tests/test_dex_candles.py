@@ -239,7 +239,7 @@ async def test_price_reports_unknown_pairs_and_failures() -> None:
     plugin.notify.assert_awaited_once()
 
 
-async def test_price_shows_xian_market_cap_and_flat_day_without_recent_trades() -> None:
+async def test_price_shows_xian_market_cap_without_inventing_daily_extrema() -> None:
     from plg.price.price import Price
 
     plugin = plugin_with_market(Price, [dex_candle(recent(30), "3", "3", "2", "2", "1", "1")], [])
@@ -252,7 +252,8 @@ async def test_price_shows_xian_market_cap_and_flat_day_without_recent_trades() 
 
     text = edited_text(edited)
     assert text.startswith(f"{con.RED} <b>XIAN-XUSDC</b> 48h")
-    assert "24h High:      2.000000 XUSDC" in text and "24h Volume:    0.00 XIAN" in text
+    assert "24h High/Low:  No trades" in text
+    assert "24h Volume:    0.00 XIAN" in text
     assert "Market Cap:    222,222,222 XUSDC" in text
 
 
@@ -276,6 +277,7 @@ async def test_chart_reports_unknown_pairs_empty_windows_and_failures() -> None:
     await inspect.unwrap(Chart.chart_callback)(
         plugin, SimpleNamespace(message=message), SimpleNamespace(args=["XDT", "3h"]))
     plugin.log.bind.assert_called_once()
+    assert message.reply_text.await_args.args[0] == f"{con.ERROR} Unable to fetch the chart."
     message.reply_photo.assert_not_awaited()
 
 
