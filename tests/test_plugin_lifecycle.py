@@ -1,5 +1,6 @@
 """Plugin removal must detach every command and live HTTP route it owns."""
 
+import asyncio
 import importlib
 import sys
 from pathlib import Path
@@ -84,6 +85,37 @@ async def test_disabling_plugin_cancels_only_its_scheduled_jobs(
 
     assert (await bot.disable_plugin(plugin.name))[0]
     assert bot.bot.job_queue.jobs() == (unrelated,)
+
+
+async def test_disabling_buybot_stops_its_event_listener(
+    bot_plugin: tuple[Any, TGBFPlugin],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from plg.buybot.buybot import Buybot
+
+    bot, _ = bot_plugin
+    plugin = Buybot(bot)
+    bot.plugins[plugin.name] = plugin
+    bot.plugin_manifests[plugin.name] = plugin.manifest
+    started = asyncio.Event()
+    listener: asyncio.Task[None] | None = None
+
+    async def listen() -> None:
+        nonlocal listener
+        listener = asyncio.current_task()
+        started.set()
+        await asyncio.Future()
+
+    monkeypatch.setattr(plugin, "websocket_loop", listen)
+    await plugin.init()
+    await asyncio.wait_for(started.wait(), timeout=1)
+    assert listener is not None
+    try:
+        assert (await bot.disable_plugin(plugin.name))[0]
+        assert listener.done()
+    finally:
+        listener.cancel()
+        await asyncio.gather(listener, return_exceptions=True)
 
 
 @pytest.mark.parametrize("registered_before_start", [True, False])

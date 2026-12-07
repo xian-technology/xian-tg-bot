@@ -18,6 +18,8 @@ from transactions import trade_amount
 class Buybot(TGBFPlugin):
     """Plugin for monitoring and displaying DEX transactions"""
 
+    websocket_task: asyncio.Task[None] | None = None
+
     async def init(self):
         # Load configuration with proper defaults to avoid None values
         self.watched_chats = self.cfg.get("watched_chats") or []
@@ -36,7 +38,13 @@ class Buybot(TGBFPlugin):
         await self.add_handler(CommandHandler(self.handle, self.buybot_callback, block=False))
 
         # Start websocket connection for event listening
-        asyncio.create_task(self.websocket_loop())
+        self.websocket_task = asyncio.create_task(self.websocket_loop())
+
+    async def cleanup(self) -> None:
+        if self.websocket_task is not None:
+            self.websocket_task.cancel()
+            await asyncio.gather(self.websocket_task, return_exceptions=True)
+            self.websocket_task = None
 
     @TGBFPlugin.logging()
     @TGBFPlugin.send_typing()
