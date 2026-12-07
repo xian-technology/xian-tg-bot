@@ -7,7 +7,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from xian_py.models import DexCandle
+from xian_py.models import DexCandle, DexCandlePage
 
 import constants as con
 import dex_candles
@@ -25,13 +25,14 @@ def dex_candle(start: str, o: str, h: str, low: str, c: str, v0: str, v1: str) -
 
 
 class FakeClient:
-    def __init__(self, *pages: list[DexCandle]) -> None:
+    def __init__(self, *pages: list[DexCandle] | DexCandlePage) -> None:
         self.pages = list(pages)
         self.calls: list[tuple[Any, dict[str, Any]]] = []
 
-    async def list_dex_candles(self, market_id: Any, **options: Any) -> list[DexCandle]:
+    async def get_dex_candle_page(self, market_id: Any, **options: Any) -> DexCandlePage:
         self.calls.append((market_id, options))
-        return self.pages.pop(0)
+        page = self.pages.pop(0)
+        return page if isinstance(page, DexCandlePage) else DexCandlePage(page, None, None)
 
 
 @pytest.mark.parametrize(("args", "expected"), [
@@ -63,8 +64,34 @@ async def test_candles_query_one_pair_and_window_on_the_node() -> None:
 
     candles = await dex_candles.candles(client, 7, Timeframe(3, "h"), base_is_token0=True, now=NOW)
 
-    assert client.calls == [(7, {"interval": 3600, "limit": 4, "start": NOW - timedelta(hours=3)})]
+    assert client.calls == [(7, {
+        "interval": 3600, "limit": 4, "start": NOW - timedelta(hours=3), "end": NOW,
+    })]
     assert candles == [Candle(datetime(2026, 11, 12, 11, tzinfo=UTC), 2.0, 3.0, 1.0, 2.5, 4.0)]
+
+
+async def test_candles_read_all_pages_in_the_requested_window() -> None:
+    cursor = "2026-10-13T00:00:00Z"
+    older = "2026-09-20T00:00:00Z"
+    newer = "2026-11-12T00:00:00Z"
+    client = FakeClient(
+        DexCandlePage([dex_candle(newer, "2", "3", "1", "2", "1", "2")], 23, cursor),
+        [dex_candle(older, "4", "5", "3", "4", "1", "4")],
+    )
+
+    candles = await dex_candles.candles(client, 7, Timeframe(90, "d"), base_is_token0=True, now=NOW)
+
+    assert [candle.close for candle in candles] == [4.0, 2.0]
+    options = {"interval": 86400, "limit": 91, "start": NOW - timedelta(days=90)}
+    assert client.calls == [(7, {**options, "end": NOW}), (7, {**options, "end": cursor})]
+
+
+async def test_candles_stop_if_the_cursor_does_not_move_backward() -> None:
+    cursor = "2026-10-13T00:00:00Z"
+    client = FakeClient(DexCandlePage([], 23, cursor), DexCandlePage([], 23, cursor))
+
+    with pytest.raises(ValueError, match="earlier time"):
+        await dex_candles.candles(client, 7, Timeframe(90, "d"), base_is_token0=True, now=NOW)
 
 
 async def test_candles_quote_token1_bases_in_token0() -> None:
@@ -84,7 +111,9 @@ async def test_day_summary_covers_exactly_the_last_24_hours() -> None:
 
     day = await dex_candles.day_summary(client, 7, base_is_token0=True, now=NOW)
 
-    assert client.calls == [(7, {"interval": 86400, "limit": 2, "start": NOW - timedelta(days=1)})]
+    assert client.calls == [(7, {
+        "interval": 86400, "limit": 2, "start": NOW - timedelta(days=1), "end": NOW,
+    })]
     assert day == dex_candles.DaySummary(volume=3.0, high=5.0, low=1.0)
 
 

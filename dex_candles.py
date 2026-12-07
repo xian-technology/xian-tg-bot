@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Protocol
 
+from xian_py.models import DexCandle, DexCandlePage
+
 import constants as con
 from utils import parse_utc_datetime
 
@@ -70,7 +72,7 @@ class Market:
 
 
 class CandleClient(Protocol):
-    async def list_dex_candles(self, market_id: Any, **options: Any) -> list[Any]: ...
+    async def get_dex_candle_page(self, market_id: Any, **options: Any) -> DexCandlePage: ...
 
 
 def parse_timeframe(text: str) -> Timeframe:
@@ -134,13 +136,21 @@ async def candles(
     now: datetime,
 ) -> list[Candle]:
     """Candles of one pair over the last ``timeframe``, oldest first."""
-    items = await client.list_dex_candles(
-        pair_id,
-        interval=timeframe.interval_seconds,
-        limit=timeframe.count + 1,
-        start=now - timeframe.span,
-    )
-    return [_oriented(item, base_is_token0) for item in items]
+    start = now - timeframe.span
+    end: datetime | str = now
+    pages: list[list[DexCandle]] = []
+    while True:
+        page = await client.get_dex_candle_page(
+            pair_id, interval=timeframe.interval_seconds, limit=timeframe.count + 1,
+            start=start, end=end,
+        )
+        pages.append(page.items)
+        if page.next_before is None:
+            break
+        if parse_utc_datetime(page.next_before) >= parse_utc_datetime(end):
+            raise ValueError("DEX candle page did not advance to an earlier time")
+        end = page.next_before
+    return [_oriented(item, base_is_token0) for items in reversed(pages) for item in items]
 
 
 async def day_summary(
