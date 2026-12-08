@@ -1,4 +1,4 @@
-"""Transaction acceptance and finality for bot commands using the current SDK."""
+"""Confirm transaction outcomes for bot commands."""
 
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -48,12 +48,10 @@ def split_amount(total: Decimal, recipients: int) -> Decimal:
     return Decimal(f"{whole}.{fraction:04d}")
 
 
-def submission_accepted(submission: TransactionSubmission) -> bool:
-    return (
-        submission.submitted
-        and submission.accepted is True
-        and bool(submission.tx_hash)
-    )
+def can_confirm_submission(submission: TransactionSubmission) -> bool:
+    if submission.finalized:
+        return bool(submission.tx_hash)
+    return submission.submitted and submission.admission != "rejected" and bool(submission.tx_hash)
 
 
 async def confirm_submission(
@@ -64,18 +62,16 @@ async def confirm_submission(
 ) -> tuple[bool | None, Any]:
     """Resolve finality by hash, including transactions finalized before this call.
 
-    A CheckTx acceptance is not execution success. Confirmation never resubmits
-    a transaction, including when the lookup times out. Returns ``True`` or
-    ``False`` for a known outcome and ``None`` when an accepted transaction's
-    outcome is unknown (it may still execute).
+    Returns ``True`` or ``False`` for a known outcome and ``None`` when a
+    submitted transaction may still execute. Confirmation never resubmits.
     """
-    if not submission_accepted(submission):
-        return False, submission.message or "Transaction was not accepted"
+    if not can_confirm_submission(submission):
+        return False, submission.message or "Transaction was not submitted"
     assert submission.tx_hash is not None
     try:
-        receipt = submission.receipt or await client.wait_for_tx(
-            submission.tx_hash, timeout_seconds=timeout,
-        )
+        receipt = submission.receipt if submission.finalized else None
+        if receipt is None:
+            receipt = await client.wait_for_tx(submission.tx_hash, timeout_seconds=timeout)
     except (TimeoutError, XianException) as exc:
         return None, (
             f"Unable to confirm transaction {submission.tx_hash}: {str(exc) or type(exc).__name__}. "

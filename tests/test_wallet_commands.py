@@ -183,7 +183,7 @@ async def test_approve_reports_the_confirmed_approval() -> None:
     [
         ({"approve": AsyncMock(side_effect=RuntimeError("<down>"))}, "‼ &lt;down&gt;"),
         ({"approve": AsyncMock(return_value=SimpleNamespace(
-            submitted=True, accepted=False, tx_hash=None, message="no <chi>"))}, "❌ no &lt;chi&gt;"),
+            submitted=False, admission="rejected", finalized=False, tx_hash=None, message="no <chi>"))}, "❌ no &lt;chi&gt;"),
         ({"wait": AsyncMock(return_value=receipt(success=False, result="<x>"))}, "❌ &lt;x&gt;"),
     ],
 )

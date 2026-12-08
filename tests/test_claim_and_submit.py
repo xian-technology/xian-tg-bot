@@ -15,7 +15,7 @@ ADDRESS = Wallet("1" * 64).public_key
 
 
 def rejected(message: str) -> SimpleNamespace:
-    return SimpleNamespace(submitted=True, accepted=False, tx_hash=None, message=message)
+    return SimpleNamespace(submitted=False, admission="rejected", finalized=False, tx_hash=None, message=message)
 
 
 # --- /testnet claim ----------------------------------------------------------

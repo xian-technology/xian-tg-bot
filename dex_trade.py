@@ -26,10 +26,10 @@ from dex_quote import buy_max_input, sell_min_out
 from logging_setup import error_context, transaction_context
 from plugin import TGBFPlugin
 from transactions import (
+    can_confirm_submission,
     decode_trade_amount,
     encode_trade_amount,
     parse_amount,
-    submission_accepted,
     trade_amount,
     trade_deadline,
 )
@@ -274,7 +274,7 @@ class DexTradePlugin(TGBFPlugin):
             await self._fail(message, e)
             return False
 
-        if not submission_accepted(approve):
+        if not can_confirm_submission(approve):
             await message.edit_text(f"{con.ERROR} {html.escape(str(approve.message))}")
             return False
         success, result = await self.confirm_tx(xian, approve)
@@ -302,7 +302,7 @@ class DexTradePlugin(TGBFPlugin):
             await self._fail(message, e)
             return None
 
-        if not submission_accepted(submission):
+        if not can_confirm_submission(submission):
             await message.edit_text(f"{con.ERROR} {html.escape(str(submission.message))}")
             return False
 

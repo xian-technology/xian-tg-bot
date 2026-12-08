@@ -180,9 +180,10 @@ uv run python scripts/tx_smoke.py --rpc-url http://127.0.0.1:26657 --chain-id xi
 uv run python run_bot.py        # launch with current config
 ```
 
-Transaction commands read typed SDK submissions and confirm execution by
-transaction hash before reporting success. Confirmation timeout messages retain
-the hash because an accepted transaction may still complete. The bot shares an
+Transaction commands report success after a finalized receipt confirms execution.
+When the SDK cannot determine admission but has a submitted hash, the bot can
+still check its receipt. A confirmation timeout retains the hash so the user can
+look it up before trying again. The bot shares an
 HTTP session across SDK clients and closes it during shutdown. Chart image
 rendering with Kaleido 1.x requires Chrome; install it with
 `uv run plotly_get_chrome` before enabling chart commands.

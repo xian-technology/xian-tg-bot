@@ -222,7 +222,7 @@ def failing(exc: Exception) -> AsyncMock:
         ({"approve": failing(RuntimeError("no <chi>"))}, "‼ no &lt;chi&gt;"),
         (
             {"approve": AsyncMock(return_value=SimpleNamespace(
-                submitted=True, accepted=False, tx_hash=None, message="bad <nonce>"))},
+                submitted=False, admission="rejected", finalized=False, tx_hash=None, message="bad <nonce>"))},
             "‼ bad &lt;nonce&gt;",
         ),
         ({"wait_for_tx": AsyncMock(return_value=receipt(success=False, result="<denied>"))},
@@ -256,7 +256,7 @@ async def test_quote_and_send_errors_notify_the_owner(side: str) -> None:
 
 @pytest.mark.parametrize("side", SIDES)
 async def test_rejected_trade_submission_is_reported(side: str) -> None:
-    rejected = SimpleNamespace(submitted=True, accepted=False, tx_hash=None, message="too <few> chi")
+    rejected = SimpleNamespace(submitted=False, admission="rejected", finalized=False, tx_hash=None, message="too <few> chi")
     client = quoting_client(get_approved_amount=AsyncMock(return_value=Decimal(1000)),
                             send_tx=AsyncMock(return_value=rejected))
     _, popup, edit = await press(side, client)

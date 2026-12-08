@@ -9,7 +9,7 @@ import constants as con
 import utils as utl
 from logging_setup import error_context, transaction_context
 from plugin import TGBFPlugin
-from transactions import parse_amount, submission_accepted
+from transactions import can_confirm_submission, parse_amount
 
 
 class Lottery(TGBFPlugin):
@@ -126,7 +126,7 @@ class Lottery(TGBFPlugin):
 
             tx_hash = approve.tx_hash
 
-            if submission_accepted(approve):
+            if can_confirm_submission(approve):
                 try:
                     success, result = await self.confirm_tx(xian, approve)
                     if not success:
@@ -197,7 +197,7 @@ class Lottery(TGBFPlugin):
                 await update.message.reply_text(f"{con.ERROR} {html.escape(str(result))}")
                 return
 
-        if submission_accepted(send):
+        if can_confirm_submission(send):
             await self.confirm_tx(xian, send, tx_result)
         else:
             await update.message.reply_text(f"{con.ERROR} {html.escape(str(send.message))}")
@@ -285,7 +285,7 @@ class Lottery(TGBFPlugin):
 
                         return
 
-                if submission_accepted(send):
+                if can_confirm_submission(send):
                     await context.bot.answer_callback_query(
                         update.callback_query.id,
                         f"{con.STARS} Transaction sent..."
@@ -355,7 +355,7 @@ class Lottery(TGBFPlugin):
 
                         return
 
-                if submission_accepted(send):
+                if can_confirm_submission(send):
                     await context.bot.answer_callback_query(
                         update.callback_query.id,
                         f"{con.STARS} Transaction sent..."

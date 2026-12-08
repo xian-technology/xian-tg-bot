@@ -20,7 +20,7 @@ ROTATION_SECONDS = 3600
 _OWNED_LOG_NAME = re.compile(r"(?:bot(?:\.\d+)?|\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_\d{6})\.log\Z")
 _CONTEXT_FIELDS = frozenset({
     "incident_id", "update_id", "handler", "exception_type", "frames", "query_type",
-    "arg_count", "tx_hash", "status", "transaction_count", "pending_count", "close_code", "user_id", "chat_id", "http_status", "method", "error_code", "error_name",
+    "arg_count", "tx_hash", "status", "admission", "finalized", "transaction_count", "pending_count", "close_code", "user_id", "chat_id", "http_status", "method", "error_code", "error_name",
 })
 
 
@@ -300,15 +300,20 @@ def _standard_error_context(record: logging.LogRecord) -> dict[str, Any]:
 
 def transaction_context(value: Any) -> dict[str, Any]:
     """Project only typed/public transaction identity and status; never response bodies."""
+    result: dict[str, Any] = {}
     if isinstance(value, dict):
         tx_hash = value.get("tx_hash")
         status = value.get("status")
+        if type(status) in (int, bool):
+            result["status"] = _bounded_scalar(cast(int | bool, status))
     else:
         tx_hash = getattr(value, "tx_hash", None)
-        status = getattr(value, "accepted", None)
-    result: dict[str, Any] = {}
+        admission = getattr(value, "admission", None)
+        finalized = getattr(value, "finalized", None)
+        if admission in ("accepted", "rejected", "unknown"):
+            result["admission"] = admission
+        if type(finalized) is bool:
+            result["finalized"] = finalized
     if type(tx_hash) is str and re.fullmatch(r"[a-fA-F0-9]{1,128}", tx_hash):
         result["tx_hash"] = tx_hash
-    if type(status) in (int, bool):
-        result["status"] = _bounded_scalar(cast(int | bool, status))
     return result

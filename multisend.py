@@ -20,7 +20,7 @@ from telegram.ext import CallbackContext, CommandHandler
 import constants as con
 from logging_setup import error_context, transaction_context
 from plugin import TGBFPlugin
-from transactions import parse_amount, split_amount, submission_accepted
+from transactions import can_confirm_submission, parse_amount, split_amount
 from utils import sqlite_utc
 
 UNKNOWN_CONTRACT = (
@@ -192,7 +192,7 @@ class MultisendPlugin(TGBFPlugin):
             await self._fail(message, e)
             return False
 
-        if not submission_accepted(approve):
+        if not can_confirm_submission(approve):
             await message.edit_text(f"{con.ERROR} Can not approve contract!")
             return False
         success, result = await self.confirm_tx(xian, approve)
@@ -216,7 +216,7 @@ class MultisendPlugin(TGBFPlugin):
             await self._fail(message, e)
             return
 
-        if not submission_accepted(send):
+        if not can_confirm_submission(send):
             await message.edit_text(f"{con.STOP} {html.escape(str(send.message))}")
             return
 

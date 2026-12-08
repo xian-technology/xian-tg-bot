@@ -8,7 +8,7 @@ from telegram.ext import CallbackContext, MessageHandler, filters
 import constants as con
 from logging_setup import error_context, transaction_context
 from plugin import TGBFPlugin
-from transactions import submission_accepted
+from transactions import can_confirm_submission
 
 
 def parse_caption(caption: str | None) -> dict[str, str]:
@@ -81,7 +81,7 @@ class Submit(TGBFPlugin):
 
         tx_hash = deploy.tx_hash
 
-        if submission_accepted(deploy):
+        if can_confirm_submission(deploy):
             async def tx_result(success: str, result: str):
                 if success:
                     explorer_url = self.cfg_global.get('xian', 'explorer')

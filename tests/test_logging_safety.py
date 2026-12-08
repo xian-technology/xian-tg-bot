@@ -709,7 +709,7 @@ async def test_send_logs_transaction_identity_without_sdk_message_payload() -> N
 
     from plg.send.send import Send
 
-    submission = TransactionSubmission.from_dict({"submitted": True, "accepted": True,
+    submission = TransactionSubmission.from_dict({"submitted": True, "admission": "accepted",
         "tx_hash": "ABC123", "mode": "checktx", "message": "dummy-receipt-payload"})
     sender = Send.__new__(Send)
     sender.get_wallet = AsyncMock(return_value=Wallet("1" * 64))
@@ -739,7 +739,7 @@ def test_transaction_context_projects_only_valid_public_metadata() -> None:
 
     assert transaction_context({"tx_hash": "ABC123", "status": 0, "result": "dummy-secret"}) == {"tx_hash": "ABC123", "status": 0}
     assert transaction_context({"tx_hash": "dummy-secret", "status": "dummy-secret"}) == {}
-    assert transaction_context(SimpleNamespace(tx_hash="def456", accepted=False, message="dummy-secret")) == {"tx_hash": "def456", "status": False}
+    assert transaction_context(SimpleNamespace(tx_hash="def456", admission="rejected", finalized=False, message="dummy-secret")) == {"tx_hash": "def456", "admission": "rejected", "finalized": False}
 
 
 def test_hourly_rotation_survives_idle_maintenance_and_collision(tmp_path: Path) -> None:

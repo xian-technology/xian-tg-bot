@@ -33,7 +33,7 @@ def make_plugin(kind: str, user_limit: int = 10) -> Any:
 
 
 def rejected(message: str) -> SimpleNamespace:
-    return SimpleNamespace(submitted=True, accepted=False, tx_hash=None, message=message)
+    return SimpleNamespace(submitted=False, admission="rejected", finalized=False, tx_hash=None, message=message)
 
 
 class Chat:

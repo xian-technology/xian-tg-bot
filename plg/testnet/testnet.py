@@ -12,7 +12,7 @@ import constants as con
 from credentials import FAUCET_PRIVKEY, SecretError, read_secret
 from logging_setup import error_context, transaction_context
 from plugin import TGBFPlugin
-from transactions import parse_amount, submission_accepted
+from transactions import can_confirm_submission, parse_amount
 
 
 class FaucetNotConfiguredError(RuntimeError):
@@ -129,7 +129,7 @@ class Testnet(TGBFPlugin):
                 # Send testnet XIAN from faucet to user
                 send = await testnet.send(amount, user_address)
 
-                if not submission_accepted(send):
+                if not can_confirm_submission(send):
                     self.log.bind(**transaction_context(send)).error("Faucet transaction rejected")
                     await self.notify("Faucet transaction rejected; inspect transaction metadata in the log")
                     await message.edit_text(f"{con.ERROR} Transaction failed: {html.escape(str(send.message))}")
@@ -213,7 +213,7 @@ class Testnet(TGBFPlugin):
 
             tx_hash = send.tx_hash
 
-            if submission_accepted(send):
+            if can_confirm_submission(send):
                 explorer_url = self.cfg.get('explorer')
                 link = f'<a href="{explorer_url}/tx/{tx_hash}">View Transaction</a>'
 

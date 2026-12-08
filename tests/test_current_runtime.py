@@ -6,17 +6,17 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
-from xian_py.models import TransactionReceipt, TransactionSubmission
+from xian_py.models import TransactionAdmission, TransactionReceipt, TransactionSubmission
 from xian_py.wallet import Wallet
 
 from plugin import TGBFPlugin
 from transactions import confirm_submission
 
 
-def submission(*, accepted: bool = True) -> TransactionSubmission:
+def submission() -> TransactionSubmission:
     return TransactionSubmission.from_dict({
-        "submitted": True, "accepted": accepted, "tx_hash": "ABC123",
-        "mode": "checktx", "message": "accepted" if accepted else "rejected",
+        "submitted": True, "admission": "accepted", "tx_hash": "ABC123",
+        "mode": "checktx", "message": "accepted",
     })
 
 
@@ -61,8 +61,8 @@ async def test_kv_concurrent_writes_share_lock(tmp_path: Path, monkeypatch: pyte
     assert len(await plugin.kv_all()) == 20
 
 
-@pytest.mark.parametrize("accepted", [True, False])
-async def test_send_command_handles_current_sdk_result(accepted: bool) -> None:
+@pytest.mark.parametrize("admission", ["accepted", "rejected", "unknown"])
+async def test_send_command_handles_current_sdk_result(admission: str) -> None:
     from plg.send.send import Send
 
     plugin = plugin_instance(Send)
@@ -73,7 +73,10 @@ async def test_send_command_handles_current_sdk_result(accepted: bool) -> None:
         from_user=SimpleNamespace(id=1), reply_text=AsyncMock(return_value=message),
     ))
     client = SimpleNamespace(
-        send=AsyncMock(return_value=submission(accepted=accepted)),
+        send=AsyncMock(return_value=TransactionSubmission.from_dict({
+            "submitted": True, "admission": admission,
+            "tx_hash": "ABC123", "mode": "checktx", "message": admission,
+        })),
         wait_for_tx=AsyncMock(return_value=receipt()),
     )
     plugin.get_wallet = AsyncMock(return_value=wallet)
@@ -82,7 +85,7 @@ async def test_send_command_handles_current_sdk_result(accepted: bool) -> None:
     plugin._tgb.plugins["event"] = SimpleNamespace(is_node_connected=lambda: True)
     await inspect.unwrap(Send.send_callback)(plugin, update, SimpleNamespace(args=["1", receiver]))
     text = message.edit_text.call_args.args[0]
-    if accepted:
+    if admission != "rejected":
         assert "Sent" in text
         client.wait_for_tx.assert_awaited_once()
     else:
@@ -98,11 +101,19 @@ async def test_confirmation_distinguishes_acceptance_from_execution(success: boo
     assert result == (" " if success else "failed")
 
 
-async def test_confirmation_uses_existing_receipt_without_second_lookup() -> None:
+@pytest.mark.parametrize("admission", ["accepted", "rejected", "unknown"])
+async def test_confirmation_uses_existing_receipt_without_second_lookup(
+    admission: TransactionAdmission,
+) -> None:
     from dataclasses import replace
 
     client = SimpleNamespace(wait_for_tx=AsyncMock())
-    sent = replace(submission(), finalized=True, receipt=receipt())
+    sent = replace(
+        submission(),
+        admission=admission,
+        finalized=True,
+        receipt=receipt(),
+    )
     assert await confirm_submission(client, sent) == (True, " ")
     client.wait_for_tx.assert_not_awaited()
 
@@ -205,7 +216,7 @@ async def test_real_sdk_submission_and_confirmation(
         monkeypatch.setattr(client, "wait_for_tx", AsyncMock(return_value=receipt()))
         sent = await getattr(client, operation)(*args, chi=1000)
         assert isinstance(sent, TransactionSubmission)
-        assert sent.accepted is True
+        assert sent.admission == "accepted"
         assert await confirm_submission(client, sent) == (True, " ")
     broadcast.assert_awaited_once()
 

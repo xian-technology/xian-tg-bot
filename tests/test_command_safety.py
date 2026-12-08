@@ -19,7 +19,7 @@ ROOT = Path(__file__).parents[1]
 
 def submission() -> TransactionSubmission:
     return TransactionSubmission.from_dict({
-        "submitted": True, "accepted": True, "tx_hash": "ABC123", "mode": "checktx", "message": "accepted",
+        "submitted": True, "admission": "accepted", "tx_hash": "ABC123", "mode": "checktx", "message": "accepted",
     })
 
 

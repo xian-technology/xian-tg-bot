@@ -19,6 +19,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
 from plg.event.event import parse_tx_event_message  # noqa: E402
+from transactions import can_confirm_submission  # noqa: E402
 
 DEFAULT_RPC_URL = "http://127.0.0.1:26657"
 DEFAULT_FUNDED_PRIVATE_KEY = "1" * 64
@@ -130,8 +131,9 @@ async def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 mode="checktx",
                 wait_for_tx=False,
             )
-            if not submission.submitted or submission.accepted is not True or not submission.tx_hash:
-                raise RuntimeError(f"Transaction was not accepted: {submission}")
+            if not can_confirm_submission(submission):
+                raise RuntimeError(f"Transaction was refused: {submission.message}")
+            assert submission.tx_hash is not None
 
             tx_hash_future.set_result(submission.tx_hash)
             receipt = await client.wait_for_tx(
@@ -171,7 +173,7 @@ async def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             "recipient_balance_before": str(recipient_before),
             "recipient_balance_after": str(recipient_after),
             "submitted": submission.submitted,
-            "accepted": submission.accepted,
+            "admission": submission.admission,
             "receipt_success": receipt.success,
             "lookup_success": lookup.success,
             "event_success": event_result["success"],

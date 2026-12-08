@@ -6,7 +6,7 @@ from telegram.ext import CallbackContext, CommandHandler
 import constants as con
 from logging_setup import error_context, transaction_context
 from plugin import TGBFPlugin
-from transactions import parse_amount, submission_accepted
+from transactions import can_confirm_submission, parse_amount
 
 
 class Tip(TGBFPlugin):
@@ -110,7 +110,7 @@ class Tip(TGBFPlugin):
 
         tx_hash = send.tx_hash
 
-        if submission_accepted(send):
+        if can_confirm_submission(send):
             async def tx_result(success: str, result: str):
                 if success:
                     explorer_url = self.cfg_global.get('xian', 'explorer')
