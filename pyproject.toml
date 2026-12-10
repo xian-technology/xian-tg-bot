@@ -28,7 +28,7 @@ dependencies = [
     "uvicorn>=0.46.0,<0.47",
     "websockets>=16.0,<17",
     "xian-tech-accounts>=0.2.0,<0.3",
-    "xian-tech-py[hybrid]>=0.6.0,<0.8",
+    "xian-tech-py[hybrid]>=0.7.0,<0.8",
     "xian-tech-runtime-types>=0.1.6,<0.2",
 ]
 
