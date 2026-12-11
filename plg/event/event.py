@@ -68,6 +68,24 @@ def is_websocket_open(ws: Any) -> bool:
     return state == 1
 
 
+async def subscribe_to_events(ws: websockets.ClientConnection, query: str) -> None:
+    request_id = 0
+    await ws.send(json.dumps({
+        "jsonrpc": "2.0",
+        "method": "subscribe",
+        "id": request_id,
+        "params": {"query": query},
+    }))
+    while True:
+        response = json.loads(await ws.recv())
+        if response.get("id") != request_id:
+            continue
+        if "error" in response:
+            raise RuntimeError(f"Event subscription failed: {response['error']}")
+        if response.get("result") == {}:
+            return
+
+
 class Event(TGBFPlugin):
     def __init__(self, tgb):
         super().__init__(tgb)
@@ -144,42 +162,30 @@ class Event(TGBFPlugin):
 
                 self.log.info("Connecting to configured node websocket")
 
-                # Store the websocket connection
-                self.ws = await websockets.connect(
+                async with websockets.connect(
                     uri,
                     ping_interval=20,
                     ping_timeout=30,
-                    close_timeout=5
-                )
+                    close_timeout=5,
+                ) as ws:
+                    self.ws = ws
+                    async with asyncio.timeout(10):
+                        await self.on_open(ws)
+                    self.is_connected = True
+                    self.last_message = time.time()
 
-                self.is_connected = True
-                self.last_message = time.time()
-                await self.on_open(self.ws)
+                    # Resubscribe to any pending transactions
+                    if self.pending_tx:
+                        self.log.info(f"Resubscribing to {len(self.pending_tx)} pending transactions")
+                        pending = list(self.pending_tx.items())
+                        self.pending_tx.clear()
+                        for tx_hash, (_, func, wait, timeout) in pending:
+                            await self.track_tx(tx_hash, func, wait, timeout)
 
-                # Resubscribe to any pending transactions
-                if self.pending_tx:
-                    self.log.info(f"Resubscribing to {len(self.pending_tx)} pending transactions")
-                    pending = list(self.pending_tx.items())
-                    self.pending_tx.clear()
-                    for tx_hash, (_, func, wait, timeout) in pending:
-                        await self.track_tx(tx_hash, func, wait, timeout)
+                    # Reset retry attempts on successful subscription
+                    retry_attempts = 0
 
-                # Reset retry attempts on successful connection
-                retry_attempts = 0
-
-                try:
-                    async for message in self.ws:
-                        self.last_message = time.time()
-                        await self.on_message(self.ws, message)
-                except websockets.ConnectionClosed as e:
-                    self.is_connected = False
-                    await self.on_close(self.ws, e.code, e.reason)
-                    # Store pending transactions for resubscription
-                    for tx_hash, func in self.execute.items():
-                        if tx_hash not in self.pending_tx:
-                            self.pending_tx[tx_hash] = (tx_hash, func, False, 30)
-                finally:
-                    self.is_connected = False
+                    await self._receive_events(ws)
             except Exception as e:
                 self.is_connected = False
                 await self.on_error(e)
@@ -196,6 +202,19 @@ class Event(TGBFPlugin):
                 wait_secs = min(base_wait_time * (2 ** (retry_attempts - 1)), 60)
                 self.log.bind(**error_context(e), handler='websocket_loop').info('Websocket loop failed')
                 await asyncio.sleep(wait_secs)
+
+    async def _receive_events(self, ws: websockets.ClientConnection) -> None:
+        try:
+            async for message in ws:
+                self.last_message = time.time()
+                await self.on_message(ws, message)
+        except websockets.ConnectionClosed as error:
+            self.is_connected = False
+            await self.on_close(ws, error.code, error.reason)
+            for tx_hash, callback in self.execute.items():
+                self.pending_tx.setdefault(tx_hash, (tx_hash, callback, False, 30))
+        finally:
+            self.is_connected = False
 
     async def fail_all_pending(self, reason="Connection failed"):
         """Fail all pending transactions with the given reason"""
@@ -277,19 +296,8 @@ class Event(TGBFPlugin):
 
     async def on_open(self, ws):
         self.log.info("Websocket connection opened")
-
-        # Sending subscription message
-        subscribe_message = {
-            "jsonrpc": "2.0",
-            "method": "subscribe",
-            "id": 0,
-            "params": {
-                "query": f"tm.event='{self.event}'"
-            }
-        }
-
-        await ws.send(json.dumps(subscribe_message))
-        self.log.info("Sent subscription message")
+        await subscribe_to_events(ws, f"tm.event='{self.event}'")
+        self.log.info("Event subscription accepted")
 
     async def track_tx(self,
                        tx_hash: str,

@@ -18,7 +18,7 @@ from xian_py.wallet import Wallet
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
-from plg.event.event import parse_tx_event_message  # noqa: E402
+from plg.event.event import parse_tx_event_message, subscribe_to_events  # noqa: E402
 from transactions import can_confirm_submission  # noqa: E402
 
 DEFAULT_RPC_URL = "http://127.0.0.1:26657"
@@ -38,24 +38,6 @@ def normalize_balance(value: Any) -> Decimal:
     return Decimal(str(value))
 
 
-async def subscribe_to_tx_events(ws: websockets.ClientConnection) -> None:
-    subscribe_message = {
-        "jsonrpc": "2.0",
-        "method": "subscribe",
-        "id": 0,
-        "params": {"query": "tm.event='Tx'"},
-    }
-    await ws.send(json.dumps(subscribe_message))
-    while True:
-        response = json.loads(await ws.recv())
-        if response.get("id") != subscribe_message["id"]:
-            continue
-        if "error" in response:
-            raise RuntimeError(f"Tx subscription failed: {response['error']}")
-        if response.get("result") == {}:
-            return
-
-
 async def wait_for_tx_event(
     rpc_url: str,
     tx_hash_future: asyncio.Future[str],
@@ -66,7 +48,7 @@ async def wait_for_tx_event(
     ws_url = websocket_url(rpc_url)
 
     async with websockets.connect(ws_url, ping_interval=20, ping_timeout=30) as ws:
-        await subscribe_to_tx_events(ws)
+        await subscribe_to_events(ws, "tm.event='Tx'")
         ready.set()
         tx_hash = (await tx_hash_future).upper()
         deadline = asyncio.get_running_loop().time() + timeout_seconds

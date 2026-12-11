@@ -104,18 +104,59 @@ async def test_health_check_waits_for_pong() -> None:
     await task
 
 
-async def test_current_websocket_connects_and_resolves_transaction() -> None:
-    from config import ConfigManager
-    from main import TelegramBot
-
-    subscribed = asyncio.Event()
-    release = asyncio.Event()
+async def test_rejected_subscription_closes_the_socket_without_marking_it_ready() -> None:
+    closed = asyncio.Event()
 
     async def handler(ws: ServerConnection) -> None:
         request = json.loads(await ws.recv())
         assert request["method"] == "subscribe"
+        await ws.send('{"id":0,"error":{"message":"subscription limit reached"}}')
+        await ws.wait_closed()
+        closed.set()
+
+    async with websockets.serve(handler, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        event = Event.__new__(Event)
+        event.event = "Tx"
+        event.is_connected = False
+        event.pending_tx = {}
+        event.log = DummyLog()
+        event._cfg = SimpleNamespace(get=lambda key, default=None: {
+            "ws_masternode": f"ws://127.0.0.1:{port}",
+            "max_retries": 0,
+        }.get(key, default))
+        event.on_error = AsyncMock()
+        event.fail_all_pending = AsyncMock()
+        try:
+            await asyncio.wait_for(event.websocket_loop(), 1)
+            await asyncio.wait_for(closed.wait(), 1)
+            assert not event.is_connected
+            assert "subscription limit reached" in str(event.on_error.await_args.args[0])
+        finally:
+            if event.ws:
+                await event.ws.close()
+
+
+async def test_current_websocket_connects_and_resolves_transaction() -> None:
+    from config import ConfigManager
+    from main import TelegramBot
+
+    requested = asyncio.Event()
+    acknowledge = asyncio.Event()
+    accepted = asyncio.Event()
+    release = asyncio.Event()
+
+    class ObservedEvent(Event):
+        async def on_open(self, ws: websockets.ClientConnection) -> None:
+            await super().on_open(ws)
+            accepted.set()
+
+    async def handler(ws: ServerConnection) -> None:
+        request = json.loads(await ws.recv())
+        assert request["method"] == "subscribe"
+        requested.set()
+        await acknowledge.wait()
         await ws.send('{"id": 0, "result": {}}')
-        subscribed.set()
         await release.wait()
         await ws.send(_event_message("abc123"))
         await ws.wait_closed()
@@ -124,18 +165,22 @@ async def test_current_websocket_connects_and_resolves_transaction() -> None:
         port = server.sockets[0].getsockname()[1]
         bot = TelegramBot()
         bot.cfg = ConfigManager("cfg/global.json")
-        event = Event(bot)
+        event = ObservedEvent(bot)
         event._cfg = SimpleNamespace(get=lambda key, default=None: {
             "ws_masternode": f"ws://127.0.0.1:{port}",
         }.get(key, default))
         event.event = "Tx"
         event.ws_task = asyncio.create_task(event.websocket_loop())
         try:
-            await asyncio.wait_for(subscribed.wait(), 2)
+            await asyncio.wait_for(requested.wait(), 2)
+            assert not event.is_connected
+            acknowledge.set()
+            await asyncio.wait_for(accepted.wait(), 2)
             waiter = asyncio.create_task(event.track_tx("ABC123", wait=True, timeout=2))
             await asyncio.sleep(0)
             release.set()
             assert await waiter == (True, " ")
         finally:
+            acknowledge.set()
             release.set()
             await event.cleanup()
