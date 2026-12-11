@@ -1,7 +1,7 @@
 import asyncio
 import gc
 import json
-from datetime import datetime
+from decimal import Decimal
 
 import websockets
 from telegram import Update
@@ -419,119 +419,77 @@ class Buybot(TGBFPlugin):
             self.log.bind(**error_context(e), handler='on_message').error('On message failed')
             await self.notify(e)
 
-    def format_current_time_for_display(self):
-        """Format current time as a list for display in deadline field"""
-        now = datetime.utcnow()
-        return [now.year, now.month, now.day, now.hour, now.minute]
-
     async def process_transaction(self, tx_data):
-        """Process transaction data to check for DEX events"""
+        """Notify from the successful, committed swap amounts."""
         try:
-            # Check if this is a transaction result
-            if 'data' not in tx_data or 'value' not in tx_data['data'] or 'TxResult' not in tx_data['data']['value']:
+            tx = tx_data.get("data", {}).get("value", {}).get("TxResult", {}).get("result", {})
+            if "data" not in tx or tx.get("code", 0) != 0:
+                return
+            receipt = json.loads(decode_str(tx["data"]))
+            if not isinstance(receipt, dict) or receipt.get("status") != 0:
                 return
 
-            tx_result = tx_data['data']['value']['TxResult']
+            hashes = tx_data.get("events", {}).get("tx.hash", [])
+            tx_hash = next(iter(hashes), None) if isinstance(hashes, list) else hashes
+            for event in receipt.get("events", []):
+                if await self._notify_swap_event(event, tx_hash):
+                    return
 
-            # Get transaction hash
-            tx_hash = None
-            tx_events = tx_data.get('events', {})
-            if tx_events and 'tx.hash' in tx_events:
-                tx_hash_event = tx_events['tx.hash']
-                tx_hash = tx_hash_event[0] if isinstance(tx_hash_event, list) else tx_hash_event
+            await self._notify_legacy_call(receipt, tx_hash)
+        except Exception as error:
+            self.log.bind(**error_context(error), handler="process_transaction").error(
+                "Process transaction failed"
+            )
+            await self.notify(error)
 
-            # Extract result data
-            if 'result' not in tx_result or 'data' not in tx_result['result']:
-                return
+    async def _notify_swap_event(self, event, tx_hash):
+        if event.get("caller") not in self.watched_contracts or event.get("event") != "Swap":
+            return False
+        indexed = event.get("data_indexed", {})
+        pair_id = indexed.get("pair")
+        recipient = indexed.get("to")
+        # Intermediate routes can send their output to another pair ID.
+        if type(pair_id) is not int or not isinstance(recipient, str):
+            return False
+        amounts = self._swap_amounts(event.get("data", {}))
+        if amounts is None:
+            return False
+        pair = await self.get_pair_tokens(pair_id)
+        if pair is None:
+            return False
+        source_index, amount_in, amount_out = amounts
+        await self.send_dex_notification(
+            pair, pair[source_index], amount_in, amount_out, recipient, tx_hash,
+        )
+        return True
 
-            # Decode the data
-            data = tx_result['result']['data']
-            try:
-                decoded_data = json.loads(decode_str(data))
+    async def _notify_legacy_call(self, receipt, tx_hash):
+        contract = receipt.get("contract")
+        if (
+            isinstance(contract, dict)
+            and contract.get("name") in self.watched_contracts
+            and receipt.get("function") in self.watched_functions
+        ):
+            arguments = receipt.get("kwargs", {})
+            pair = await self.get_pair_tokens(arguments.get("pair"))
+            if pair:
+                await self.send_dex_notification(
+                    pair, arguments.get("src"), trade_amount(arguments.get("amountIn", 0)),
+                    trade_amount(arguments.get("amountOutMin", 0)),
+                    arguments.get("to", "Unknown"), tx_hash,
+                )
 
-                # First check for direct function calls
-                if isinstance(decoded_data, dict) and 'contract' in decoded_data and isinstance(
-                        decoded_data['contract'], dict):
-                    contract = decoded_data['contract'].get('name')
-
-                    # Check if this is a contract we're watching
-                    if contract in self.watched_contracts:
-                        function = decoded_data.get('function')
-
-                        # Check if this is a function we're watching
-                        if function in self.watched_functions:
-                            arguments = decoded_data.get('kwargs', {})
-
-                            # We found a matching direct function call!
-                            self.log.info(f"Found DEX function call: {contract}.{function}")
-                            await self.send_dex_notification(contract, function, arguments, tx_hash)
-                            return  # Process only once
-
-                # Look for Swap events in the transaction
-                if 'events' in decoded_data:
-                    for event in decoded_data['events']:
-                        # Check if the caller contract is one we're watching
-                        if event.get('caller') in self.watched_contracts and event.get('event') == 'Swap':
-                            # We found a DEX swap event!
-                            self.log.info(f"Found DEX swap event: {event['caller']}.{event['event']}")
-
-                            # Prepare notification
-                            contract = event.get('caller')
-
-                            # Try to determine the specific function based on event data
-                            function = "swapExactTokenForToken"  # Default function name
-
-                            # For Swap events, try to determine the exact function that was called
-                            swap_data = event.get('data', {})
-
-                            amount0In = trade_amount(swap_data.get('amount0In', 0))
-                            amount0Out = trade_amount(swap_data.get('amount0Out', 0))
-                            amount1In = trade_amount(swap_data.get('amount1In', 0))
-                            amount1Out = trade_amount(swap_data.get('amount1Out', 0))
-
-                            if amount0In > 0 and not amount0Out > 0:
-                                # Token0 -> Token1 swap
-                                function = "swapExactTokenForToken"
-                            elif amount0Out > 0 and not amount0In > 0:
-                                # Token1 -> Token0 swap
-                                function = "swapTokenForExactToken"
-
-                            # Check if it might be a supporting fee on transfer function
-                            if 'fee' in str(decoded_data).lower() or 'tax' in str(decoded_data).lower():
-                                function = "swapExactTokenForTokenSupportingFeeOnTransferTokens"
-
-                            # Determine which token is being swapped
-                            pair_id = event.get('data_indexed', {}).get('pair')
-                            to_address = event.get('data_indexed', {}).get('to')
-
-                            # Determine tokens being swapped (with proper type conversion)
-                            src_token = "currency"
-
-                            if amount0In > 0:
-                                src_token = "con_usdc"
-
-                            # Format amounts as fixed numbers (keep as strings)
-                            amount_in = format(amount0In or amount1In, 'f')
-                            amount_out = format(amount0Out or amount1Out, 'f')
-
-                            arguments = {
-                                "amountIn": {"__fixed__": amount_in},
-                                "amountOutMin": {"__fixed__": amount_out},
-                                "pair": pair_id,
-                                "src": src_token,
-                                "to": to_address,
-                                "deadline": {"__time__": self.format_current_time_for_display()}
-                            }
-
-                            await self.send_dex_notification(contract, function, arguments, tx_hash)
-                            return  # Process only once
-            except Exception as e:
-                self.log.bind(**error_context(e), handler='process_transaction').debug('Process transaction failed')
-                return
-
-        except Exception as e:
-            self.log.bind(**error_context(e), handler='process_transaction').error('Process transaction failed')
-            await self.notify(e)
+    @staticmethod
+    def _swap_amounts(data):
+        in0 = trade_amount(data.get("amount0In", 0))
+        in1 = trade_amount(data.get("amount1In", 0))
+        out0 = trade_amount(data.get("amount0Out", 0))
+        out1 = trade_amount(data.get("amount1Out", 0))
+        if in0 > 0 and out1 > 0 and in1 == out0 == 0:
+            return 0, in0, out1
+        if in1 > 0 and out0 > 0 and in0 == out1 == 0:
+            return 1, in1, out0
+        return None
 
     async def get_token_symbol(self, contract_address):
         """Get token symbol with caching for better performance"""
@@ -608,126 +566,41 @@ class Buybot(TGBFPlugin):
 
         return "Unknown"
 
-    async def send_dex_notification(self, contract, function, arguments, tx_hash):
-        """Send DEX event notification to all watched chats with improved formatting"""
+    @staticmethod
+    def _buy_direction(pair, source):
+        token0, token1, symbol0, symbol1 = pair
+        if source == token0:
+            target, spent_token, got_token = token1, symbol0, symbol1
+        elif source == token1:
+            target, spent_token, got_token = token0, symbol1, symbol0
+        else:
+            return None
+
+        is_xusdc_pair = {source, target} == {"currency", "con_usdc"}
+        is_buy = target == "currency" if is_xusdc_pair else source == "currency"
+        if is_buy:
+            return is_xusdc_pair, spent_token, got_token
+        return None
+
+    async def send_dex_notification(self, pair, source, amount_in, amount_out, buyer_addr, tx_hash):
+        """Send a buy alert for the resolved pair and direction."""
         try:
-            # Determine tokens involved in the swap
-            src_token = arguments.get("src", "")
-            pair_id = arguments.get("pair", 1)
-
-            # Get pair information dynamically from blockchain
-            pair_info = await self.get_pair_tokens(pair_id)
-
-            if not pair_info:
-                self.log.warning(f"Could not determine tokens for pair {pair_id}")
+            direction = self._buy_direction(pair, source)
+            if direction is None or amount_in <= 0 or amount_out <= 0:
                 return
+            is_xusdc_pair, spent_token, got_token = direction
 
-            token0, token1, symbol0, symbol1 = pair_info
-            token_symbol = None
+            xian_amount = amount_out if is_xusdc_pair else amount_in
+            price = utl.format_float(amount_in / amount_out)
+            price_text = f"💲 Price: <code>{price}</code> {spent_token} per {got_token}"
+            # Scale by the actual stable-token amount where it is available.
+            usd_value = amount_in if is_xusdc_pair else xian_amount * Decimal("0.045")
+            emoji_line = "🟢" * min(20, max(1, int(usd_value / 5)))
 
-            # For XIAN-XUSDC pair (pair_id 1), we want to show transactions where people BUY XIAN
-            if pair_id == 1:  # XIAN-XUSDC pair
-                # Skip if selling XIAN for XUSDC (src = currency)
-                if src_token.upper() == "CURRENCY":
-                    self.log.info("Skipping XUSDC buy transaction - buybot only shows XIAN buys")
-                    return
-
-                # Continue if buying XIAN with XUSDC (src = con_usdc)
-                token_symbol = "XIAN"
-                spent_token = "XUSDC"
-                got_token = "XIAN"
-            else:
-                # For other pairs, determine tokens based on src_token and pair info
-                if src_token.upper() == "CURRENCY":
-                    # Buying token0 or token1 with XIAN
-                    # Determine which token is not XIAN/currency
-                    if token0.upper() == "CURRENCY":
-                        token_symbol = symbol1
-                        got_token = symbol1
-                    else:
-                        token_symbol = symbol0
-                        got_token = symbol0
-                    spent_token = "XIAN"
-                else:
-                    # Skip if not buying with XIAN
-                    src_symbol = await self.get_token_symbol(src_token)
-                    self.log.info(f"Skipping transaction - not buying with XIAN (source: {src_symbol})")
-                    return
-
-            # Extract amounts
-            amount_in_obj = arguments.get("amountIn", {})
-            amount_in = amount_in_obj.get("__fixed__", "0") if isinstance(amount_in_obj, dict) else str(amount_in_obj)
-
-            amount_out_obj = arguments.get("amountOutMin", {})
-            amount_out = amount_out_obj.get("__fixed__", "0") if isinstance(amount_out_obj, dict) else str(
-                amount_out_obj)
-
-            # Convert to floats for easier formatting
-            try:
-                amount_in_float = float(amount_in)
-                amount_out_float = float(amount_out)
-            except:
-                amount_in_float = 0
-                amount_out_float = 0
-
-            # Calculate price per token
-            price_text = ""
-
-            if amount_in_float > 0 and amount_out_float > 0:
-                if pair_id == 1:  # XIAN-XUSDC pair
-                    # Price = XUSDC spent / XIAN received (XUSDC per XIAN)
-                    price_per_token = amount_in_float / amount_out_float
-                    price_text = f"💲 Price: <code>{utl.format_float(price_per_token)}</code> XUSDC per XIAN"
-                else:
-                    # For other pairs, show XIAN spent per token received
-                    price_per_token = amount_in_float / amount_out_float
-                    price_text = f"💲 Price: <code>{utl.format_float(price_per_token)}</code> XIAN per {token_symbol}"
-
-            # Determine the XIAN amount for minimum value checking
-            if pair_id == 1:  # XIAN-XUSDC pair
-                # For XIAN buys, check the XIAN amount being bought (amount_out)
-                xian_amount = amount_out_float
-            else:
-                # For other pairs buying with XIAN, check the XIAN amount being spent (amount_in)
-                xian_amount = amount_in_float
-
-            # Get buyer address
-            buyer_addr = arguments.get("to", "Unknown")
+            title = f"{got_token} Buy!"
             short_address = buyer_addr[:4] + "..." + buyer_addr[-4:] if len(buyer_addr) > 10 else buyer_addr
-
-            # Calculate USD value for emoji scaling
-            usd_value = 0
-            if pair_id == 1:  # XIAN-XUSDC pair
-                # Use XUSDC amount as USD value
-                usd_value = amount_in_float  # XUSDC spent to buy XIAN
-            else:
-                # For other pairs, estimate USD value using XIAN amount
-                # You could fetch current XIAN/USD price here, or use a reasonable estimate
-                # For now, using a simple estimation (adjust as needed)
-                xian_usd_estimate = 0.045  # Estimate: $0.045 per XIAN (update this as needed)
-                usd_value = xian_amount * xian_usd_estimate
-
-            # Calculate emoji count: each 🟢 represents $5
-            def calculate_emoji_count_usd(usd_amount, dollars_per_emoji=5, min_count=1, max_count=20):
-                if usd_amount <= 0:
-                    return min_count
-                count = max(1, int(usd_amount / dollars_per_emoji))
-                return min(max_count, count)
-
-            # Dynamic emoji count based on USD value
-            emoji_count = calculate_emoji_count_usd(usd_value)
-            emoji_line = "🟢" * emoji_count
-
-            # Format buy message
-            title = f"{token_symbol} Buy!"
-
-            # Format amounts using utils.format_float to remove trailing zeros
-            spent_amount = utl.format_float(amount_in_float)
-            got_amount = utl.format_float(amount_out_float)
-
-            # Split action text into two lines for better readability
-            spent_text = f"💸 Spent <code>{spent_amount}</code> {spent_token}"
-            got_text = f"💰 Got <code>{got_amount}</code> {got_token}"
+            spent_text = f"💸 Spent <code>{amount_in:f}</code> {spent_token}"
+            got_text = f"💰 Got <code>{amount_out:f}</code> {got_token}"
 
             # Get links
             explorer_url = self.cfg_global.get('xian', 'explorer')
@@ -748,41 +621,29 @@ class Buybot(TGBFPlugin):
 
             message += f"\n👤 <a href='{address_link}'>Trader ({short_address})</a> / <a href='{tx_link}'>TX</a>"
 
-            # Send to all watched chats
-            if self.watched_chats is None:
-                self.watched_chats = []
-
-            # Send to all watched chats
-            for chat_entry in self.watched_chats:
-                try:
-                    chat_id = chat_entry.get("chat_id")
-                    thread_id = chat_entry.get("thread_id")
-                    min_value = chat_entry.get("min_value")
-                    allowed_tokens = chat_entry.get("allowed_tokens")
-
-                    # Check minimum value threshold
-                    if min_value is not None and xian_amount < min_value:
-                        self.log.bind(chat_id=chat_id).info("Notification skipped: below configured minimum")
-                        continue
-
-                    # Check token filtering
-                    if allowed_tokens is not None and token_symbol not in allowed_tokens:
-                        self.log.bind(chat_id=chat_id).info("Notification skipped: token not allowed")
-                        continue
-
-                    # Send message with thread_id if available
-                    await self.tgb.bot.updater.bot.send_message(
-                        chat_id=chat_id,
-                        text=message,
-                        message_thread_id=thread_id,
-                        parse_mode="HTML",
-                        disable_web_page_preview=True
-                    )
-                    self.log.info(f"Sent DEX notification to chat {chat_id}" +
-                                  (f" thread {thread_id}" if thread_id else ""))
-                except Exception as e:
-                    self.log.bind(**error_context(e), handler='send_dex_notification').error('Send dex notification failed')
+            await self._send_buy_alert(message, got_token, xian_amount)
 
         except Exception as e:
             self.log.bind(**error_context(e), handler='send_dex_notification').error('Send dex notification failed')
             await self.notify(e)
+
+    async def _send_buy_alert(self, message, got_token, xian_amount):
+        for chat in self.watched_chats or []:
+            try:
+                minimum = chat.get("min_value")
+                if minimum is not None and xian_amount < trade_amount(minimum):
+                    continue
+                allowed_tokens = chat.get("allowed_tokens")
+                if allowed_tokens is not None and got_token not in allowed_tokens:
+                    continue
+                await self.tgb.bot.updater.bot.send_message(
+                    chat_id=chat.get("chat_id"),
+                    text=message,
+                    message_thread_id=chat.get("thread_id"),
+                    parse_mode="HTML",
+                    disable_web_page_preview=True,
+                )
+            except Exception as error:
+                self.log.bind(**error_context(error), handler="_send_buy_alert").error(
+                    "Send dex notification failed"
+                )
