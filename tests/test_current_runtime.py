@@ -300,6 +300,36 @@ async def test_smoke_propagates_connection_failure_without_hanging() -> None:
         await asyncio.wait_for(wait_for_event_ready(task, asyncio.Event(), 30), 0.5)
 
 
+async def test_smoke_subscription_rejection_does_not_signal_readiness(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from collections.abc import AsyncIterator
+    from contextlib import asynccontextmanager
+
+    from scripts import tx_smoke
+
+    @asynccontextmanager
+    async def connect(*args: Any, **kwargs: Any) -> AsyncIterator[SimpleNamespace]:
+        yield SimpleNamespace(
+            send=AsyncMock(),
+            recv=AsyncMock(return_value='{"id":0,"error":{"message":"subscription limit reached"}}'),
+        )
+
+    monkeypatch.setattr(tx_smoke.websockets, "connect", connect)
+    ready = asyncio.Event()
+    tx_hash: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+    task = asyncio.create_task(tx_smoke.wait_for_tx_event(
+        "http://127.0.0.1:26657", tx_hash, ready, timeout_seconds=1,
+    ))
+    try:
+        with pytest.raises(RuntimeError, match="subscription limit reached"):
+            await tx_smoke.wait_for_event_ready(task, ready, 1)
+        assert not ready.is_set()
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
 async def test_smoke_bounds_connection_wait() -> None:
     from scripts.tx_smoke import wait_for_event_ready
 

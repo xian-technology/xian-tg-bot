@@ -38,6 +38,24 @@ def normalize_balance(value: Any) -> Decimal:
     return Decimal(str(value))
 
 
+async def subscribe_to_tx_events(ws: websockets.ClientConnection) -> None:
+    subscribe_message = {
+        "jsonrpc": "2.0",
+        "method": "subscribe",
+        "id": 0,
+        "params": {"query": "tm.event='Tx'"},
+    }
+    await ws.send(json.dumps(subscribe_message))
+    while True:
+        response = json.loads(await ws.recv())
+        if response.get("id") != subscribe_message["id"]:
+            continue
+        if "error" in response:
+            raise RuntimeError(f"Tx subscription failed: {response['error']}")
+        if response.get("result") == {}:
+            return
+
+
 async def wait_for_tx_event(
     rpc_url: str,
     tx_hash_future: asyncio.Future[str],
@@ -45,16 +63,10 @@ async def wait_for_tx_event(
     *,
     timeout_seconds: float,
 ) -> dict[str, Any]:
-    subscribe_message = {
-        "jsonrpc": "2.0",
-        "method": "subscribe",
-        "id": 0,
-        "params": {"query": "tm.event='Tx'"},
-    }
     ws_url = websocket_url(rpc_url)
 
     async with websockets.connect(ws_url, ping_interval=20, ping_timeout=30) as ws:
-        await ws.send(json.dumps(subscribe_message))
+        await subscribe_to_tx_events(ws)
         ready.set()
         tx_hash = (await tx_hash_future).upper()
         deadline = asyncio.get_running_loop().time() + timeout_seconds
@@ -83,7 +95,7 @@ async def wait_for_tx_event(
 async def wait_for_event_ready(
     event_task: asyncio.Task, ready: asyncio.Event, timeout: float,
 ) -> None:
-    """Bound connection setup and propagate an early websocket failure."""
+    """Bound subscription setup and propagate an early websocket failure."""
     ready_task = asyncio.create_task(ready.wait())
     try:
         done, _ = await asyncio.wait(
