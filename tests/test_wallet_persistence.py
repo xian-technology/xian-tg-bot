@@ -124,3 +124,43 @@ async def test_strict_policy_prevents_issuing_unspendable_bot_addresses(
         await db_plugin.get_wallet(23)
     records = await db_plugin.exec_sql_global(await db_plugin.get_resource_global("select_wallet.sql"), 23)
     assert records["data"] == []
+
+
+async def test_hybrid_deposit_requires_current_custody(
+    db_plugin: TGBFPlugin, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from xian_py.hybrid import AccountTransitionDraft
+
+    await create_wallet_table(db_plugin)
+    address = (await db_plugin.get_wallet(23)).public_key
+    draft = AccountTransitionDraft("local-test", address, 0)
+    password = "local test backup password"
+    (tmp_path / f"{address}.json").write_text(draft.export_backup("active", password))
+    monkeypatch.setenv("XIAN_BOT_ACTIVE_BACKUP_DIR", str(tmp_path))
+    monkeypatch.setenv("XIAN_BOT_BACKUP_PASSWORD", password)
+    db_plugin.cfg_global.set("local-test", "xian", "chain_id")
+    status = SimpleNamespace(network="local-test", catching_up=False)
+    policy = {"version": 2, "transition_chi": 1000}
+    client = SimpleNamespace(get_node_status=AsyncMock(return_value=status), get_state=AsyncMock())
+    monkeypatch.setattr(db_plugin, "get_xian", AsyncMock(return_value=client))
+
+    client.get_state.side_effect = [policy, None]
+    with pytest.raises(RuntimeError, match="registered"):
+        await db_plugin.get_wallet(23)
+
+    client.get_state.side_effect = [policy, AccountTransitionDraft("local-test", address, 1).active["record"]]
+    with pytest.raises(ValueError, match="differs"):
+        await db_plugin.get_wallet(23)
+
+    client.get_state.side_effect = [policy, draft.active["record"]]
+    wallet = await db_plugin.get_wallet(23)
+    assert wallet.public_key == address and wallet.policy_version == 2
+    client.get_state.assert_awaited_with("_accounts", "records", address)
+
+    status.catching_up = True
+    with pytest.raises(RuntimeError, match="synced"):
+        await db_plugin.get_wallet(23)
+    status.catching_up = False
+    status.network = "other"
+    with pytest.raises(RuntimeError, match="synced"):
+        await db_plugin.get_wallet(23)

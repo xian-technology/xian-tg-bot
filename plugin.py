@@ -946,10 +946,13 @@ class TGBFPlugin:
 
         # User already has a wallet
         if res["data"]:
-            from custody import user_wallet
+            from custody import user_wallet, verify_hybrid_wallet
             row = res["data"][0]
             private_key = None if backup_dir else cipher.decrypt(user_id, row[2])
-            return user_wallet(row[1], private_key, self.cfg_global.get("xian", "chain_id"))
+            wallet = user_wallet(row[1], private_key, self.cfg_global.get("xian", "chain_id"))
+            if backup_dir:
+                return await verify_hybrid_wallet(await self.get_xian(), wallet)
+            return wallet
 
         if backup_dir:
             raise RuntimeError("Provision a hybrid account and its active backup before use")
