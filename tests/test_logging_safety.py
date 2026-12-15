@@ -65,9 +65,11 @@ def test_bounded_file_retention_rotation_and_idle_expiry(tmp_path: Path) -> None
         assert not old.exists()
         for _ in range(20):
             sink.write("record " + "x" * 30 + "\n")
-            logs = list(tmp_path.glob("*.log"))
-            assert all(path.stat().st_size <= 64 for path in logs)
-            assert sum(path.stat().st_size for path in logs) <= 160
+            # Idle cleanup can expire an archive between glob and stat.
+            with sink._lock:
+                sizes = [path.stat().st_size for path in tmp_path.glob("*.log")]
+            assert all(size <= 64 for size in sizes)
+            assert sum(sizes) <= 160
         deadline = time.monotonic() + 2
         while list(tmp_path.glob("*.log")) and time.monotonic() < deadline:
             time.sleep(0.02)
