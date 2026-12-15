@@ -255,3 +255,15 @@ async def test_unrepresentable_time_frames_are_refused(kind: str, frame: str) ->
     plugin, _, chat, _ = await run(kind, ["10", frame])
     assert chat.texts == ["‼ Time frame not valid!"]
     plugin.exec_sql.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("kind", "total", "expected"),
+    [
+        ("rain", "1000000000000000000000000000000.9999", "1000000000000000000000000000000.9998"),
+        ("bless", "999999999999999999999999999999.9999", "999999999999999999999999999999.9998"),
+    ],
+)
+async def test_large_token_approval_preserves_exact_payout(kind: str, total: str, expected: str) -> None:
+    _, client, _, _ = await run(kind, ["ABC", total, "1h"])
+    client.approve.assert_awaited_once_with("con_multisend", token="con_abc", amount=Decimal(expected))

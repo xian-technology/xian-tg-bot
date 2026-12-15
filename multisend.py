@@ -11,11 +11,12 @@ import html
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from typing import Any
 
 from telegram import Update
 from telegram.ext import CallbackContext, CommandHandler
+from xian_runtime_types.decimal import CONTEXT
 
 import constants as con
 from logging_setup import error_context, transaction_context
@@ -181,7 +182,8 @@ class MultisendPlugin(TGBFPlugin):
             await self._fail(message, e)
             return False
 
-        amount_needed = distribution.amount_single * len(distribution.addresses)
+        with localcontext(CONTEXT):
+            amount_needed = distribution.amount_single * len(distribution.addresses)
         if approved_amount >= amount_needed:
             return True
 
