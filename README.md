@@ -105,6 +105,10 @@ pm2 save && pm2 startup     # persist across reboots
 - `main.py` — `TelegramBot` runtime and lifecycle.
 - `run_bot.py`, `logging_setup.py` — safe startup diagnostics and bounded operational logs.
 - `plugin.py` — `TGBFPlugin` base class, manifest utilities, decorators.
+- `kv_store.py` — plugin key-value storage. Existing PickleDB `.kv` files
+  remain UTF-8 JSON objects and need no conversion. The bot serializes
+  writes per file and replaces each file atomically. Run only one bot
+  process per data directory.
 - `web.py` — FastAPI wrapper that plugins extend.
 - `plg/` — feature plugins. Each plugin lives under `plg/<feature>/` and
   contains handlers, optional web endpoints, and per-plugin resources.

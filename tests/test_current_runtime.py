@@ -1,5 +1,7 @@
 import asyncio
 import inspect
+import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -59,6 +61,69 @@ async def test_kv_concurrent_writes_share_lock(tmp_path: Path, monkeypatch: pyte
     other._tgb = plugin._tgb
     await asyncio.gather(*(p.kv_set(str(i), i) for i, p in enumerate([plugin, other] * 10)))
     assert len(await plugin.kv_all()) == 20
+
+
+async def test_kv_updates_pickledb_file_in_place(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    plugin = plugin_instance()
+    path = plugin.get_dat_path("shared") / "custom.kv"
+    path.parent.mkdir(parents=True)
+    # UTF-8 bytes from PickleDB 1.6, including a key originally supplied as an integer.
+    legacy = '{"42":{"label":"München 🎉","amount":0,"items":[false,null,1.25]},"old":false}'
+    path.write_bytes(legacy.encode())
+    assert await plugin.kv_get(42, "shared", "custom") == json.loads(legacy)["42"]
+    assert path.read_bytes() == legacy.encode()
+    assert await plugin.kv_set(7, "new", "shared", "custom.kv")
+    assert await plugin.kv_del("old", "shared", "custom")
+    assert not await plugin.kv_del("missing", "shared", "custom")
+    assert json.loads(path.read_bytes()) == {"42": json.loads(legacy)["42"], "7": "new"}
+    assert "München 🎉".encode() in path.read_bytes()
+    assert await plugin.kv_all() == []
+
+
+@pytest.mark.parametrize("invalid", [b'{"unfinished":', b'[]', b'null'])
+async def test_kv_rejects_damaged_files_without_overwriting(
+    invalid: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    plugin = plugin_instance()
+    path = plugin.get_dat_path() / "test.kv"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(invalid)
+    with pytest.raises(ValueError):
+        await plugin.kv_set("new", True)
+    assert path.read_bytes() == invalid
+
+
+async def test_kv_failed_save_preserves_previous_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    plugin = plugin_instance()
+    path = plugin.get_dat_path() / "test.kv"
+    path.parent.mkdir(parents=True)
+    path.touch()
+    assert await plugin.kv_set("saved", "before")
+
+    def interrupt_save(src: object, dst: object) -> None:
+        raise OSError("interrupted save")
+
+    monkeypatch.setattr(os, "replace", interrupt_save)
+    with pytest.raises(OSError, match="interrupted save"):
+        await plugin.kv_set("saved", "after")
+    assert await plugin.kv_get("saved") == "before"
+    assert list(path.parent.iterdir()) == [path]
+
+
+async def test_kv_rejects_non_json_numbers_before_replacing_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    plugin = plugin_instance()
+    assert await plugin.kv_set("value", 0)
+    with pytest.raises(ValueError):
+        await plugin.kv_set("value", float("nan"))
+    assert await plugin.kv_get("value") == 0
 
 
 @pytest.mark.parametrize("admission", ["accepted", "rejected", "unknown"])

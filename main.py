@@ -16,6 +16,7 @@ from xian_py.config import TransportConfig
 import constants as con
 from config import ConfigManager
 from credentials import WALLET_KEY, SecretError
+from kv_store import KeyValueStore
 from logging_setup import configure_logging, error_context
 from plugin import (
     PluginDependencyError,
@@ -41,7 +42,7 @@ class TelegramBot:
         self.plugin_manifests: dict[str, PluginManifest] = {}
         self._stopping = False
         self._xian_session: aiohttp.ClientSession | None = None
-        self.kv_locks: dict[Path, asyncio.Lock] = {}
+        self.kv_stores: dict[Path, KeyValueStore] = {}
         self.wallet_cipher: WalletCipher | None = None
 
     async def prepare_wallet_storage(self) -> bool:

@@ -4,8 +4,7 @@ import asyncio
 import html
 import inspect
 import os
-from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import wraps
@@ -15,7 +14,6 @@ from typing import TYPE_CHECKING, Any, BinaryIO, ClassVar
 import aiohttp
 import aiosqlite
 from loguru import logger
-from pickledb import PickleDB
 from telegram import Chat, Message, Update
 from telegram.constants import ChatAction
 from telegram.ext import BaseHandler, CallbackContext, CallbackQueryHandler, Job
@@ -27,6 +25,7 @@ from xian_py.wallet import Wallet
 import constants as c
 import utils as utl
 from config import ConfigError, ConfigManager
+from kv_store import KeyValueStore
 from logging_setup import error_context, update_context
 from transactions import confirm_submission
 
@@ -371,51 +370,30 @@ class TGBFPlugin:
                 job.schedule_removal()
         self._scheduled_job_ids.clear()
 
-    @asynccontextmanager
-    async def _get_kv(self, plugin="", db_name="") -> AsyncIterator[PickleDB]:
-        if db_name:
-            if not db_name.lower().endswith(".kv"):
-                db_name += ".kv"
-        else:
-            if plugin:
-                db_name = plugin + ".kv"
-            else:
-                db_name = self.name + ".kv"
-
-        plugin = plugin if plugin else self.name
-        db_path = await asyncio.to_thread(Path(self.get_dat_path(plugin=plugin) / db_name).resolve)
-        await asyncio.to_thread(db_path.parent.mkdir, parents=True, exist_ok=True)
-
-        lock = self.tgb.kv_locks.setdefault(db_path, asyncio.Lock())
-        async with lock:
-            kv_db = PickleDB(str(db_path))
-            await kv_db.load()
-            yield kv_db
+    async def _get_kv(self, plugin: str, db_name: str) -> KeyValueStore:
+        plugin = plugin or self.name
+        if not db_name:
+            db_name = plugin + ".kv"
+        elif not db_name.lower().endswith(".kv"):
+            db_name += ".kv"
+        path = await asyncio.to_thread((self.get_dat_path(plugin=plugin) / db_name).resolve)
+        return self.tgb.kv_stores.setdefault(path, KeyValueStore(path))
 
     async def kv_set(self, key, value, plugin="", db_name=""):
-        async with self._get_kv(plugin, db_name) as kv_db:
-            result = await kv_db.set(key, value)
-            await kv_db.save()
-            return result
+        store = await self._get_kv(plugin, db_name)
+        return await asyncio.to_thread(store.set, key, value)
 
     async def kv_get(self, key, plugin="", db_name=""):
-        async with self._get_kv(plugin, db_name) as kv_db:
-            return await kv_db.get(key)
+        store = await self._get_kv(plugin, db_name)
+        return (await asyncio.to_thread(store.read)).get(str(key))
 
     async def kv_all(self, plugin="", db_name=""):
-        async with self._get_kv(plugin, db_name) as kv_db:
-            return await kv_db.all()
+        store = await self._get_kv(plugin, db_name)
+        return list(await asyncio.to_thread(store.read))
 
     async def kv_del(self, key, plugin="", db_name="", is_prefix: bool = False):
-        async with self._get_kv(plugin, db_name) as kv_db:
-            if is_prefix:
-                for entry in [k for k in await kv_db.all() if k.startswith(key)]:
-                    await kv_db.remove(entry)
-                result = None
-            else:
-                result = await kv_db.remove(key)
-            await kv_db.save()
-            return result
+        store = await self._get_kv(plugin, db_name)
+        return await asyncio.to_thread(store.delete, key, is_prefix)
 
     async def fetch_graphql(
             self,
