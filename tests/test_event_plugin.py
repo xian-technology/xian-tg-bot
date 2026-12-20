@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 import websockets
 from websockets.asyncio.server import ServerConnection
 
+from plg.buybot.buybot import Buybot
 from plg.event.event import Event, is_websocket_open, parse_tx_event_message
 
 
@@ -88,7 +89,21 @@ async def test_event_on_message_resolves_waiting_future_case_insensitively() -> 
 
 def test_subscription_ack_is_not_a_transaction() -> None:
     assert parse_tx_event_message('{"id": 0, "result": {}}') is None
-    assert parse_tx_event_message('{"id": 0, "result": {"query": "tm.event=Tx"}}') is None
+    ack = {"id": 0, "result": {"query": "xian.event='Tx'"}}
+    assert parse_tx_event_message(json.dumps(ack)) is None
+
+
+async def test_transaction_listeners_send_native_subscriptions() -> None:
+    event = Event.__new__(Event)
+    event.event = "Tx"
+    for listener in (event, Buybot.__new__(Buybot)):
+        listener.log = DummyLog()
+        ws = SimpleNamespace(send=AsyncMock(), recv=AsyncMock(return_value='{"id":0,"result":{}}'))
+        await listener.on_open(ws)
+        ws.send.assert_awaited_once()
+        message = json.loads(ws.send.await_args.args[0])
+        assert message["method"] == "subscribe"
+        assert message["params"] == {"query": "xian.event='Tx'"}
 
 
 async def test_health_check_waits_for_pong() -> None:

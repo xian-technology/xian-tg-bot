@@ -12,6 +12,16 @@ from xian_runtime_types.decimal import canonical_fixed
 from xian_runtime_types.numeric_wire import decode_wire_numbers
 
 
+def event_subscription(event: str = "Tx") -> dict[str, Any]:
+    """Build the node subscription shared by the transaction listeners."""
+    return {
+        "jsonrpc": "2.0",
+        "method": "subscribe",
+        "id": 0,
+        "params": {"query": f"xian.event='{event}'"},
+    }
+
+
 def parse_amount(text: str | int) -> Decimal:
     return Decimal(canonical_fixed(text))
 

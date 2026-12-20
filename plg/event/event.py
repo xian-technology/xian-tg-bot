@@ -11,6 +11,7 @@ from xian_py.transaction import decode_str
 
 from logging_setup import error_context
 from plugin import TGBFPlugin
+from transactions import event_subscription
 
 
 @dataclass(frozen=True)
@@ -68,17 +69,12 @@ def is_websocket_open(ws: Any) -> bool:
     return state == 1
 
 
-async def subscribe_to_events(ws: websockets.ClientConnection, query: str) -> None:
-    request_id = 0
-    await ws.send(json.dumps({
-        "jsonrpc": "2.0",
-        "method": "subscribe",
-        "id": request_id,
-        "params": {"query": query},
-    }))
+async def subscribe_to_events(ws: websockets.ClientConnection, event: str = "Tx") -> None:
+    request = event_subscription(event)
+    await ws.send(json.dumps(request))
     while True:
         response = json.loads(await ws.recv())
-        if response.get("id") != request_id:
+        if response.get("id") != request["id"]:
             continue
         if "error" in response:
             raise RuntimeError(f"Event subscription failed: {response['error']}")
@@ -296,7 +292,7 @@ class Event(TGBFPlugin):
 
     async def on_open(self, ws):
         self.log.info("Websocket connection opened")
-        await subscribe_to_events(ws, f"tm.event='{self.event}'")
+        await subscribe_to_events(ws, self.event)
         self.log.info("Event subscription accepted")
 
     async def track_tx(self,

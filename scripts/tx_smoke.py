@@ -48,7 +48,7 @@ async def wait_for_tx_event(
     ws_url = websocket_url(rpc_url)
 
     async with websockets.connect(ws_url, ping_interval=20, ping_timeout=30) as ws:
-        await subscribe_to_events(ws, "tm.event='Tx'")
+        await subscribe_to_events(ws)
         ready.set()
         tx_hash = (await tx_hash_future).upper()
         deadline = asyncio.get_running_loop().time() + timeout_seconds

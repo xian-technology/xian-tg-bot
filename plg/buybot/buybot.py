@@ -12,7 +12,7 @@ import constants as con
 import utils as utl
 from logging_setup import error_context
 from plugin import TGBFPlugin
-from transactions import trade_amount
+from transactions import event_subscription, trade_amount
 
 
 class Buybot(TGBFPlugin):
@@ -390,17 +390,7 @@ class Buybot(TGBFPlugin):
         """Handle WebSocket connection open"""
         self.log.info("Buybot websocket connection opened")
 
-        # Subscribe to Tx events
-        subscribe_message = {
-            "jsonrpc": "2.0",
-            "method": "subscribe",
-            "id": 0,
-            "params": {
-                "query": "tm.event='Tx'"
-            }
-        }
-
-        await ws.send(json.dumps(subscribe_message))
+        await ws.send(json.dumps(event_subscription()))
         self.log.info("Sent subscription message for Tx events")
 
     async def on_message(self, msg):
