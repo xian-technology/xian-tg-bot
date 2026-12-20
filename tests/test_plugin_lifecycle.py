@@ -139,14 +139,18 @@ def test_http_route_removal_detaches_live_and_staged_routes(registered_before_st
     wrapper.add_endpoint("/unrelated", unrelated)
     with TestClient(wrapper.app) as client:
         assert client.get("/owned").json() == {"owner": "first"}
+        assert "/owned" in client.get("/openapi.json").json()["paths"]
         wrapper.remove_endpoint("/owned")
         assert client.get("/owned").status_code == 404
+        assert set(client.get("/openapi.json").json()["paths"]) == {"/unrelated"}
+        assert client.get("/").status_code == 200
         assert client.get("/unrelated").json() == {"ok": True}
         wrapper.remove_endpoint("/owned")
         wrapper.add_endpoint("/owned", replacement)
         assert client.get("/owned").json() == {"owner": "replacement"}
+        assert "/owned" in client.get("/openapi.json").json()["paths"]
 
-    # Building a fresh server cannot resurrect a removed staging route.
+    # Restarting the server cannot resurrect a removed route.
     wrapper.remove_endpoint("/owned")
     wrapper.run()
     with TestClient(wrapper.app) as client:
