@@ -1,5 +1,5 @@
 {
     "category": "Xian",
     "description": "Create a lottery",
-    "contract": "con_lottery"
+    "contract": "con_tg_lottery"
 }

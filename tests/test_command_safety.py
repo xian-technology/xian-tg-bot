@@ -2,6 +2,7 @@
 
 import asyncio
 import inspect
+import json
 import re
 import sqlite3
 from datetime import UTC, datetime, timedelta
@@ -277,7 +278,7 @@ async def test_lottery_join_answers_once_and_escapes_display_name(tmp_path: Path
 
     monkeypatch.chdir(tmp_path)
     plugin = plugin_instance(Lottery, "lottery")
-    plugin._cfg = config({"contract": "con_lottery"})
+    plugin._cfg = config(json.loads((ROOT / "plg/lottery/cfg/lottery.json").read_text()))
     plugin.get_wallet = AsyncMock(return_value=Wallet("1" * 64))
     client = SimpleNamespace(
         send_tx=AsyncMock(return_value=submission()),
@@ -392,7 +393,7 @@ async def test_lottery_approves_exactly_the_deposit(deposit: str, approved: str)
     from transactions import parse_amount
 
     plugin = plugin_instance(Lottery, "lottery")
-    plugin._cfg = config({"contract": "con_lottery"})
+    plugin._cfg = config(json.loads((ROOT / "plg/lottery/cfg/lottery.json").read_text()))
     plugin.get_wallet = AsyncMock(return_value=Wallet("1" * 64))
     client = SimpleNamespace(
         get_approved_amount=AsyncMock(return_value=0),
@@ -407,7 +408,7 @@ async def test_lottery_approves_exactly_the_deposit(deposit: str, approved: str)
 
     await inspect.unwrap(Lottery.lottery_callback)(plugin, update, SimpleNamespace(args=[deposit]))
 
-    client.approve.assert_awaited_once_with("con_lottery", token="currency", amount=parse_amount(approved))
+    client.approve.assert_awaited_once_with("con_tg_lottery", token="currency", amount=parse_amount(approved))
 
 
 # --- result reporting -------------------------------------------------------
