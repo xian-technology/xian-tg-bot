@@ -17,9 +17,10 @@ from loguru import logger
 from telegram import Chat, Message, Update
 from telegram.constants import ChatAction
 from telegram.ext import BaseHandler, CallbackContext, CallbackQueryHandler, Job
-from xian_py import XianAsync, XianClientConfig
+from xian_py import NonceReservationError, XianAsync, XianClientConfig
 from xian_py.hybrid import committed_policy_version, parse_policy_version
 from xian_py.models import TransactionSubmission
+from xian_py.nonce import NonceState
 from xian_py.wallet import Wallet
 
 import constants as c
@@ -31,6 +32,33 @@ from transactions import confirm_submission
 
 if TYPE_CHECKING:
     from main import TelegramBot
+
+
+class SharedXian(XianAsync):
+    """Reserve nonces from the bot-wide state of the sending wallet.
+
+    Handlers each get a short-lived client, so concurrent payouts from one
+    wallet must share its reservations to get distinct nonces. A lost
+    broadcast quarantines the wallet's next nonce; rather than block every
+    later payout until a restart, the refused request drops that state and
+    the next request starts from the committed nonce, which at most one of
+    the lost and the new transaction can use.
+    """
+
+    def __init__(self, *args: Any, nonce_states: dict[tuple, NonceState], **kwargs: Any):
+        super().__init__(*args, **kwargs)
+        self._shared_states = nonce_states
+
+    def _nonce_state(self, chain_id: str | None = None) -> NonceState:
+        key = (chain_id or self.chain_id, self.wallet.public_key)
+        return self._shared_states.setdefault(key, NonceState())
+
+    async def send_tx(self, *args: Any, **kwargs: Any) -> TransactionSubmission:
+        try:
+            return await super().send_tx(*args, **kwargs)
+        except NonceReservationError:
+            self._shared_states.pop((self.chain_id, self.wallet.public_key), None)
+            raise
 
 
 @dataclass(slots=True, frozen=True)
@@ -967,7 +995,10 @@ class TGBFPlugin:
         if chain_id is None and node == global_node:
             chain_id = self.cfg_global.get('xian', 'chain_id')
 
-        xian = XianAsync(node, chain_id, wallet, session=await self.tgb.get_xian_session(), config=XianClientConfig(vm_profile="xian_vm_v2"))
+        xian = SharedXian(
+            node, chain_id, wallet, session=await self.tgb.get_xian_session(),
+            config=XianClientConfig(vm_profile="xian_vm_v2"), nonce_states=self.tgb.nonce_states,
+        )
 
         if chain_id is None:
             await xian.ensure_chain_id()

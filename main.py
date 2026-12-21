@@ -12,6 +12,7 @@ from telegram.constants import ParseMode
 from telegram.error import InvalidToken
 from telegram.ext import Application, Defaults
 from xian_py.config import TransportConfig
+from xian_py.nonce import NonceState
 
 import constants as con
 from config import ConfigManager
@@ -42,6 +43,10 @@ class TelegramBot:
         self.plugin_manifests: dict[str, PluginManifest] = {}
         self._stopping = False
         self._xian_session: aiohttp.ClientSession | None = None
+        # Nonce reservations per chain and sending wallet, shared by the
+        # short-lived SDK clients of concurrent handlers (asyncio locks, so
+        # tied to the bot's event loop).
+        self.nonce_states: dict[tuple, NonceState] = {}
         self.kv_stores: dict[Path, KeyValueStore] = {}
         self.wallet_cipher: WalletCipher | None = None
 
@@ -77,6 +82,7 @@ class TelegramBot:
         if self._xian_session is not None:
             await self._xian_session.close()
             self._xian_session = None
+        self.nonce_states.clear()
 
     async def cancel_pending_tasks(self):
         """Cancel all pending tasks except the current one"""

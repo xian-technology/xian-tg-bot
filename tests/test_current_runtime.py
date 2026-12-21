@@ -237,6 +237,70 @@ async def test_sdk_clients_share_session_and_discover_chain_id(
     assert session.closed
 
 
+async def test_concurrent_sends_from_one_bot_wallet_use_distinct_nonces(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two handlers paying from one wallet (the faucet) must not sign the same nonce."""
+    from xian_py import transaction as transport
+
+    from config import ConfigManager
+
+    cfg_path = tmp_path / "global.json"
+    cfg_path.write_text('{"xian": {"node": "http://127.0.0.1:26657", "chain_id": "xian-localnet-1"}}')
+    plugin = plugin_instance()
+    plugin._cfg_global = ConfigManager(cfg_path)
+    signed_nonces = []
+
+    async def broadcast(_url: str, prepared: Any, **_kwargs: Any) -> dict[str, Any]:
+        await asyncio.sleep(0)
+        signed_nonces.append(json.loads(prepared.json_bytes)["payload"]["nonce"])
+        return {"result": {"code": 0, "hash": prepared.tx_hash}}
+
+    monkeypatch.setattr(transport, "get_nonce_async", AsyncMock(return_value=7))
+    monkeypatch.setattr(transport, "broadcast_tx_wait_async", broadcast)
+    try:
+        first = await plugin.get_xian(wallet=Wallet("1" * 64))
+        second = await plugin.get_xian(wallet=Wallet("1" * 64))
+        sent = await asyncio.gather(
+            first.send_tx("currency", "transfer", {"amount": 1, "to": "2" * 64}, chi=1000),
+            second.send_tx("currency", "transfer", {"amount": 1, "to": "3" * 64}, chi=1000),
+        )
+    finally:
+        await plugin.tgb.close_xian_session()
+    assert [s.admission for s in sent] == ["accepted", "accepted"]
+    assert sorted(signed_nonces) == [7, 8]
+
+
+async def test_unresolved_bot_wallet_send_falls_back_to_the_committed_nonce(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A lost broadcast blocks one request, not every later payout of that wallet."""
+    from xian_py import NonceReservationError
+    from xian_py import transaction as transport
+    from xian_py.exception import TransportError
+
+    from config import ConfigManager
+
+    cfg_path = tmp_path / "global.json"
+    cfg_path.write_text('{"xian": {"node": "http://127.0.0.1:26657", "chain_id": "xian-localnet-1"}}')
+    plugin = plugin_instance()
+    plugin._cfg_global = ConfigManager(cfg_path)
+    broadcast = AsyncMock(side_effect=[TransportError("lost")] * 3 + [{"result": {"code": 0}}])
+    monkeypatch.setattr(transport, "get_nonce_async", AsyncMock(return_value=7))
+    monkeypatch.setattr(transport, "broadcast_tx_wait_async", broadcast)
+    try:
+        wallet = Wallet("1" * 64)
+        with pytest.raises(TransportError):
+            await (await plugin.get_xian(wallet=wallet)).send_tx("currency", "transfer", {}, chi=1000)
+        with pytest.raises(NonceReservationError):
+            await (await plugin.get_xian(wallet=wallet)).send_tx("currency", "transfer", {}, chi=1000)
+        # At most one of the lost transaction and this one can use nonce 7.
+        sent = await (await plugin.get_xian(wallet=wallet)).send_tx("currency", "transfer", {}, chi=1000)
+    finally:
+        await plugin.tgb.close_xian_session()
+    assert (sent.admission, sent.nonce) == ("accepted", 7)
+
+
 async def test_custom_node_discovers_its_own_chain_id(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
