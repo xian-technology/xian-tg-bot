@@ -11,7 +11,7 @@ from xian_py.wallet import Wallet
 
 import constants
 from config import ConfigManager
-from plugin import TGBFPlugin
+from plugin import SharedSenderError, TGBFPlugin
 from wallet_crypto import WalletCipher
 
 
@@ -164,3 +164,27 @@ async def test_hybrid_deposit_requires_current_custody(
     status.network = "other"
     with pytest.raises(RuntimeError, match="synced"):
         await db_plugin.get_wallet(23)
+
+
+@pytest.mark.parametrize("user_id", [1087968824, 136817688, 777000])
+async def test_identity_shared_by_strangers_gets_no_wallet(db_plugin: TGBFPlugin, user_id: int) -> None:
+    """Telegram sends every anonymous admin and every channel under one user id."""
+    await create_wallet_table(db_plugin)
+    with pytest.raises(SharedSenderError):
+        await db_plugin.get_wallet(user_id)
+    rows = await db_plugin.exec_sql_global("SELECT user_id FROM wallets")
+    assert rows == {"data": [], "success": True}
+
+
+async def test_anonymous_sender_is_told_why_a_wallet_command_fails(db_plugin: TGBFPlugin) -> None:
+    class Command(TGBFPlugin):
+        @TGBFPlugin.logging()
+        async def callback(self, update: Any, context: Any) -> None:
+            await self.get_wallet(update.effective_user.id)
+
+    reply = AsyncMock()
+    update = SimpleNamespace(
+        effective_user=SimpleNamespace(id=1087968824), effective_message=SimpleNamespace(reply_text=reply),
+    )
+    await Command.callback(db_plugin, update, None)
+    assert "anonymous" in str(reply.await_args)

@@ -20,7 +20,7 @@ from xian_runtime_types.decimal import CONTEXT
 
 import constants as con
 from logging_setup import error_context, transaction_context
-from plugin import TGBFPlugin
+from plugin import SHARED_SENDERS, TGBFPlugin
 from transactions import can_confirm_submission, parse_amount, split_amount
 from utils import sqlite_utc
 
@@ -149,7 +149,7 @@ class MultisendPlugin(TGBFPlugin):
         return Request(token[0], token[1], amount_total, since)
 
     async def _active_users(self, chat_id: int, since: datetime, user_id: int, message: Any) -> list[Any] | None:
-        """Users who wrote in this chat since ``since``, without the sender."""
+        """Users who wrote in this chat since ``since``, without the sender and shared identities."""
         sql = await self.get_resource("select_active.sql", plugin="active")
         active = await self.exec_sql(sql, chat_id, sqlite_utc(since), plugin="active")
 
@@ -160,7 +160,7 @@ class MultisendPlugin(TGBFPlugin):
             await message.edit_text(msg)
             return None
 
-        user_data = [u for u in active["data"] if u[0] != user_id]
+        user_data = [u for u in active["data"] if u[0] != user_id and u[0] not in SHARED_SENDERS]
         if not user_data:
             await message.edit_text(f"{con.ERROR} No users found for given time frame")
             return None

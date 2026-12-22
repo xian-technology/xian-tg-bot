@@ -235,6 +235,32 @@ async def test_rain_splits_total_over_paid_recipients_only() -> None:
     assert kwargs["amount"] * len(kwargs["addresses"]) == 10
 
 
+async def test_rain_skips_the_identity_of_forwarded_channel_posts() -> None:
+    from plg.rain.rain import Rain
+
+    plugin = plugin_instance(Rain, "rain")
+    plugin.get_resource = AsyncMock(return_value="SELECT users")
+    plugin.exec_sql = AsyncMock(return_value={"success": True, "data": [(777000, "Telegram"), (3, "b"), (1, "me")]})
+    assert await plugin._active_users(5, datetime.now(UTC), 1, edited_message()) == [(3, "b")]
+
+
+async def test_tip_refuses_a_bot_that_could_never_spend_it() -> None:
+    from plg.tip.tip import Tip
+
+    plugin = plugin_instance(Tip, "tip")
+    plugin.get_wallet = AsyncMock(return_value=Wallet("1" * 64))
+    client = SimpleNamespace(send=AsyncMock(return_value=submission()), wait_for_tx=AsyncMock(return_value=receipt()))
+    plugin.get_xian = AsyncMock(return_value=client)
+    reply = AsyncMock(return_value=edited_message())
+    update = SimpleNamespace(effective_user=SimpleNamespace(id=1), message=SimpleNamespace(
+        reply_text=reply,
+        reply_to_message=SimpleNamespace(from_user=SimpleNamespace(id=9, is_bot=True, first_name="Group")),
+    ))
+    await inspect.unwrap(Tip.tip_callback)(plugin, update, SimpleNamespace(args=["5"]))
+    client.send.assert_not_awaited()
+    assert "no wallet" in str(reply.await_args)
+
+
 # --- /all broadcast -------------------------------------------------------
 
 async def test_broadcast_confirmation_matches_handler_and_requires_owner() -> None:

@@ -15,7 +15,7 @@ import aiohttp
 import aiosqlite
 from loguru import logger
 from telegram import Chat, Message, Update
-from telegram.constants import ChatAction
+from telegram.constants import ChatAction, ChatID
 from telegram.ext import BaseHandler, CallbackContext, CallbackQueryHandler, Job
 from xian_py import NonceReservationError, XianAsync, XianClientConfig
 from xian_py.hybrid import committed_policy_version, parse_policy_version
@@ -59,6 +59,19 @@ class SharedXian(XianAsync):
         except NonceReservationError:
             self._shared_states.pop((self.chain_id, self.wallet.public_key), None)
             raise
+
+
+# Telegram reports every anonymous admin, every message sent as a channel and
+# every forwarded channel post under one user id each. A wallet for such an id
+# could be spent by any stranger who posts that way.
+SHARED_SENDERS = frozenset(ChatID)
+
+
+class SharedSenderError(PermissionError):
+    """The sender's user id does not identify one person."""
+
+    def __init__(self):
+        super().__init__("Messages by anonymous admins or on behalf of a channel have no wallet of their own")
 
 
 @dataclass(slots=True, frozen=True)
@@ -709,10 +722,13 @@ class TGBFPlugin:
             async def _logging(self, update: Update, context: CallbackContext, **kwargs):
                 TGBFPlugin.log.bind(**update_context(update, func.__name__)).debug("Handling update")
 
-                if asyncio.iscoroutinefunction(func):
-                    return await func(self, update, context, **kwargs)
-                else:
-                    return func(self, update, context, **kwargs)
+                try:
+                    if asyncio.iscoroutinefunction(func):
+                        return await func(self, update, context, **kwargs)
+                    else:
+                        return func(self, update, context, **kwargs)
+                except SharedSenderError as e:
+                    await update.effective_message.reply_text(f"{c.ERROR} {e}")
 
             return _logging
         return decorator
@@ -935,6 +951,9 @@ class TGBFPlugin:
         """ Return address and private key for given user_id.
         If no wallet exists then it will be created. Private keys are
         stored encrypted (see wallet_crypto). """
+
+        if user_id in SHARED_SENDERS:
+            raise SharedSenderError()
 
         cipher = getattr(self.tgb, "wallet_cipher", None)
         if cipher is None:

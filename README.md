@@ -59,6 +59,10 @@ the file outside the bot directory with mode `0600`.
   refuses to start unless the key opens every stored wallet. Losing this key
   makes every stored wallet unrecoverable, so back it up separately from the
   database.
+  Telegram reports anonymous admins, posts by channels and forwarded channel
+  posts under the shared user IDs `1087968824`, `136817688` and `777000`. These
+  have no wallet, since anyone could spend it. A database from an earlier
+  release may hold wallets with a balance under these IDs; move those funds.
 - `XIAN_BOT_FAUCET_PRIVKEY` (optional): private key of the `/testnet claim`
   faucet wallet. Without it, claims are refused. The faucet's `chain_id` is
   discovered from `testnet_node` unless set in `plg/testnet/cfg/testnet.json`.

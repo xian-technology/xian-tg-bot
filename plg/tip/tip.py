@@ -35,6 +35,12 @@ class Tip(TGBFPlugin):
             await update.message.reply_text(msg)
             return
 
+        if reply.from_user.is_bot:
+            await update.message.reply_text(
+                f"{con.ERROR} Bots, anonymous admins and channels have no wallet to receive a tip"
+            )
+            return
+
         contract = None
         ticker = None
         amount = None
