@@ -21,14 +21,14 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: ${{ github.repository_owner }}/xian-py
-          ref: bef952b3a89419cc5495777e2979faba91274a17
+          ref: bc30526c01b9d02a5810607a65d76ecb161662b0
           path: xian-py
 
       - name: Checkout xian-contracting
         uses: actions/checkout@v7
         with:
           repository: ${{ github.repository_owner }}/xian-contracting
-          ref: 1c9dc2eb77c2ba9e94589b60098c182875a1ffd3
+          ref: 101a49f3f7bd8f025813ee7785d48bc4155c885d
           path: xian-contracting
 
       - name: Set up Python 3.14
