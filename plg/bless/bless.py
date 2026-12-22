@@ -41,7 +41,7 @@ class Bless(MultisendPlugin):
             await message.edit_text(amount_single)
             return None
 
-        text = (f"Blessed {len(addresses)} users with <code>{amount_single}</code> {request.ticker}:\n"
+        text = (f"Blessed {len(addresses)} users with <code>{amount_single}</code> {html.escape(request.ticker)}:\n"
                 f"{', '.join(names)}")
         return Distribution(message, addresses, amount_single, text)
 

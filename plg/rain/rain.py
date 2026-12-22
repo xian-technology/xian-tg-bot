@@ -31,5 +31,5 @@ class Rain(MultisendPlugin):
             self.log.bind(user_id=to_user_id).info("Recipient added to distribution")
 
         names = ", ".join(html.escape(user[1]) for user in user_data)
-        text = f"Rained <code>{amount_single}</code> {request.ticker} each on following users:\n{names}"
+        text = f"Rained <code>{amount_single}</code> {html.escape(request.ticker)} each on following users:\n{names}"
         return Distribution(message, addresses, amount_single, text)

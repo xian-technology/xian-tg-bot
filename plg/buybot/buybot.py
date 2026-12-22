@@ -1,5 +1,6 @@
 import asyncio
 import gc
+import html
 import json
 from decimal import Decimal
 
@@ -582,20 +583,22 @@ class Buybot(TGBFPlugin):
 
             xian_amount = amount_out if is_xusdc_pair else amount_in
             price = utl.format_float(amount_in / amount_out)
-            price_text = f"💲 Price: <code>{price}</code> {spent_token} per {got_token}"
+            # Anyone can choose a token symbol and a swap recipient.
+            spent_name, got_name = html.escape(spent_token), html.escape(got_token)
+            price_text = f"💲 Price: <code>{price}</code> {spent_name} per {got_name}"
             # Scale by the actual stable-token amount where it is available.
             usd_value = amount_in if is_xusdc_pair else xian_amount * Decimal("0.045")
             emoji_line = "🟢" * min(20, max(1, int(usd_value / 5)))
 
-            title = f"{got_token} Buy!"
+            title = f"{got_name} Buy!"
             short_address = buyer_addr[:4] + "..." + buyer_addr[-4:] if len(buyer_addr) > 10 else buyer_addr
-            spent_text = f"💸 Spent <code>{amount_in:f}</code> {spent_token}"
-            got_text = f"💰 Got <code>{amount_out:f}</code> {got_token}"
+            spent_text = f"💸 Spent <code>{amount_in:f}</code> {spent_name}"
+            got_text = f"💰 Got <code>{amount_out:f}</code> {got_name}"
 
             # Get links
             explorer_url = self.cfg_global.get('xian', 'explorer')
             tx_link = f"{explorer_url}/tx/{tx_hash}"
-            address_link = f"{explorer_url}/addresses/{buyer_addr}"
+            address_link = f"{explorer_url}/addresses/{html.escape(buyer_addr)}"
 
             # Build the message with price
             message = (
@@ -609,7 +612,7 @@ class Buybot(TGBFPlugin):
             if price_text:
                 message += f"{price_text}\n"
 
-            message += f"\n👤 <a href='{address_link}'>Trader ({short_address})</a> / <a href='{tx_link}'>TX</a>"
+            message += f"\n👤 <a href='{address_link}'>Trader ({html.escape(short_address)})</a> / <a href='{tx_link}'>TX</a>"
 
             await self._send_buy_alert(message, got_token, xian_amount)
 

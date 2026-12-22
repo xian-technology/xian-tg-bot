@@ -1,5 +1,6 @@
 import json
 from base64 import b64encode
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -54,3 +55,19 @@ async def test_buy_alert_uses_the_committed_swap_and_actual_pair_tokens(
     text = send_message.await_args_list[0].kwargs["text"]
     assert f"Spent <code>2.5</code> {spent}" in text
     assert f"Got <code>7</code> {received}" in text
+
+
+async def test_alert_shows_an_attackers_token_name_as_text() -> None:
+    """Anyone can create a token and swap it; its name must not become a link."""
+    hostile = '<a href="https://phish.example">Claim XIAN</a>'
+    bot = plugin_instance(Buybot, "buybot")
+    bot.watched_chats = [{"chat_id": 8, "allowed_tokens": [hostile]}]
+    send_message = AsyncMock()
+    bot._tgb.bot = SimpleNamespace(updater=SimpleNamespace(bot=SimpleNamespace(send_message=send_message)))
+    pair = ("currency", "con_evil", "XIAN", hostile)
+
+    await bot.send_dex_notification(pair, "currency", Decimal(5), Decimal(7), "a' title='" + "b" * 60, "ABCD")
+
+    text = send_message.await_args_list[0].kwargs["text"]
+    assert "phish.example" in text and "<a href=\"" not in text
+    assert "title='" not in text

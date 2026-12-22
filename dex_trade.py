@@ -105,10 +105,10 @@ def select_contracts(
     sold, bought = (counter, traded) if side is BUY else (traded, counter)
     for symbol in (sold, bought):
         if not matches[symbol]:
-            return f"{con.ERROR} No token contract found for <code>{symbol}</code>. {TOKEN_LIST_HINT}"
+            return f"{con.ERROR} No token contract found for <code>{html.escape(symbol)}</code>. {TOKEN_LIST_HINT}"
     for symbol in (traded, counter):
         if len(matches[symbol]) != 1:
-            return f"{con.ERROR} Multiple matches found for <code>{symbol}</code>. {TOKEN_LIST_HINT}"
+            return f"{con.ERROR} Multiple matches found for <code>{html.escape(symbol)}</code>. {TOKEN_LIST_HINT}"
     return matches[traded][0], matches[counter][0]
 
 
@@ -184,7 +184,7 @@ class DexTradePlugin(TGBFPlugin):
             return
 
         await message.edit_text(
-            f"{con.MONEY} {self.side.title} {amount} {traded} for {counter}",
+            f"{con.MONEY} {self.side.title} {amount} {html.escape(traded)} for {html.escape(counter)}",
             reply_markup=self.confirm_button(id))
 
     def confirm_button(self, id: int) -> InlineKeyboardMarkup:
@@ -313,7 +313,7 @@ class DexTradePlugin(TGBFPlugin):
                 explorer_url = self.cfg_global.get('xian', 'explorer')
                 link = f'<a href="{explorer_url}/tx/{tx_hash}">View Transaction</a>'
                 await message.edit_text(
-                    f"<code>{settled_summary(order, result)}</code>\n{link}",
+                    f"<code>{html.escape(settled_summary(order, result))}</code>\n{link}",
                     disable_web_page_preview=True
                 )
             else:

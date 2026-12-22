@@ -151,6 +151,41 @@ async def test_failed_transfer_reason_is_rendered_as_text_not_markup() -> None:
     assert "&lt;a href=&quot;https://phish.example&quot;&gt;" in text
 
 
+@pytest.mark.parametrize("command", ["send", "tip", "rain", "bless"])
+async def test_token_name_from_the_chain_is_rendered_as_text(command: str) -> None:
+    from importlib import import_module
+
+    cls = getattr(import_module(f"plg.{command}.{command}"), command.capitalize())
+    plugin = plugin_instance(cls, command)
+    hostile = '<A HREF="HTTPS://PHISH.EXAMPLE">CLAIM</A>'
+    plugin.get_plugin = lambda name: SimpleNamespace(get_tokens=AsyncMock(return_value=[(1, "con_evil", hostile, 2)]))
+    plugin._cfg = config({"user_limit": 2, "contract": "con_multisend", "function": "send"})
+    client = SimpleNamespace(
+        send=AsyncMock(return_value=submission()), send_tx=AsyncMock(return_value=submission()),
+        get_approved_amount=AsyncMock(return_value=1000), wait_for_tx=AsyncMock(return_value=receipt()),
+    )
+    plugin.get_wallet = AsyncMock(return_value=Wallet("1" * 64))
+    plugin.get_xian = AsyncMock(return_value=client)
+    plugin.get_resource = AsyncMock(return_value="SELECT users")
+    plugin.exec_sql = AsyncMock(return_value={"success": True, "data": [(2, "a")]})
+    message = edited_message()
+    message.edit_text.return_value = message
+    user = SimpleNamespace(id=1, is_bot=False, first_name="a", last_name="xian.org")
+    update = SimpleNamespace(effective_user=user, effective_chat=SimpleNamespace(id=1), message=SimpleNamespace(
+        from_user=user, reply_text=AsyncMock(return_value=message), reply_to_message=SimpleNamespace(from_user=user),
+    ))
+    context = SimpleNamespace(
+        args=["con_evil", "1", Wallet("2" * 64).public_key if command == "send" else "1h"][:2 if command == "tip" else 3],
+        bot=SimpleNamespace(get_chat=AsyncMock(return_value=user)),
+    )
+    callback = f"{command}_callback" if command in ("send", "tip") else "rain_callback"
+    await inspect.unwrap(getattr(cls, callback))(plugin, update, context)
+
+    texts = [str(call.args[0]) for call in message.edit_text.await_args_list]
+    assert "PHISH.EXAMPLE" in texts[-1]
+    assert not [text for text in texts if "<A HREF" in text]
+
+
 # --- /testnet faucet ------------------------------------------------------
 
 async def test_concurrent_faucet_claims_pay_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

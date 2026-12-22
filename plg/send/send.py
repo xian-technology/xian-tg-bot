@@ -127,7 +127,7 @@ class Send(TGBFPlugin):
                 await message.edit_text(msg)
                 return
 
-        await message.edit_text(f"{con.WAIT} Sending {ticker} ...")
+        await message.edit_text(f"{con.WAIT} Sending {html.escape(ticker)} ...")
 
         try:
             # Send token
@@ -148,7 +148,7 @@ class Send(TGBFPlugin):
                     link = f'<a href="{explorer_url}/tx/{tx_hash}">View Transaction</a>'
 
                     await message.edit_text(
-                        f"{con.MONEY} Sent <code>{amount}</code> {ticker}\n{link}",
+                        f"{con.MONEY} Sent <code>{amount}</code> {html.escape(ticker)}\n{link}",
                         disable_web_page_preview=True
                     )
                 else:

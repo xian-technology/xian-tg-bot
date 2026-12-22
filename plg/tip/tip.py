@@ -125,7 +125,7 @@ class Tip(TGBFPlugin):
                     to_user = reply.from_user.first_name
 
                     await message.edit_text(
-                        f"{con.MONEY} {html.escape(to_user)} received <code>{amount}</code> {ticker}\n{link}",
+                        f"{con.MONEY} {html.escape(to_user)} received <code>{amount}</code> {html.escape(ticker)}\n{link}",
                         disable_web_page_preview=True
                     )
                 else:
