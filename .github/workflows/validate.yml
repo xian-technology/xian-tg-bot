@@ -51,7 +51,9 @@ jobs:
 
       - name: Audit locked Python dependencies
         working-directory: xian-tg-bot
-        run: uvx --from uv==0.13.10 uv audit --frozen
+        # Pillow's ImageMath flaw has no fix yet, and nothing here uses ImageMath.
+        # The exception ends by itself once a fixed Pillow is released.
+        run: uvx --from uv==0.13.10 uv audit --frozen --ignore-until-fixed GHSA-rr9w-vmjp-9cg9
 
       - name: Install dependencies
         working-directory: xian-tg-bot
