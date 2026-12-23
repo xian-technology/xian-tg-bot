@@ -351,20 +351,6 @@ wheels = [
 ]
 
 [[package]]
-name = "dex-trade-api"
-version = "0.1.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "python-dotenv" },
-    { name = "requests" },
-    { name = "websocket-client" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/09/a6/e3f085c119e9b803dd8ab1179971bea193267411f96a1ede1fe850df2866/dex_trade_api-0.1.0.tar.gz", hash = "sha256:d0801755aee9d2113d1329cc6c04848b65c8a4cc56fb0fe75118d924fcc095fd", size = 10796, upload-time = "2025-02-05T01:48:04.653Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/8a/ab/ab474fb1a6cdc92595221525ca4aa7d43ee97c8aed58bc470c1c98d7bdd6/dex_trade_api-0.1.0-py3-none-any.whl", hash = "sha256:9f50848d6c12f2fbc1bfebe9805638202c96ede335ee1d0b1a7a3bb66180b745", size = 10263, upload-time = "2025-02-05T01:48:02.567Z" },
-]
-
-[[package]]
 name = "fastapi"
 version = "0.168.3"
 source = { registry = "https://pypi.org/simple" }
@@ -1240,11 +1226,10 @@ source = { virtual = "." }
 dependencies = [
     { name = "aiohttp" },
     { name = "aiosqlite" },
-    { name = "dex-trade-api" },
     { name = "fastapi" },
     { name = "kaleido" },
     { name = "loguru" },
-    { name = "numpy" },
+    { name = "pandas" },
     { name = "plotly" },
     { name = "psutil" },
     { name = "pynacl" },
@@ -1273,11 +1258,10 @@ dev = [
 requires-dist = [
     { name = "aiohttp", specifier = ">=3.14.5,<4" },
     { name = "aiosqlite", specifier = ">=0.22.1,<0.23" },
-    { name = "dex-trade-api", specifier = ">=0.1.0,<0.2" },
     { name = "fastapi", specifier = ">=0.168.3,<0.169" },
     { name = "kaleido", specifier = ">=1.5.2,<2" },
     { name = "loguru", specifier = ">=0.8.0,<0.9" },
-    { name = "numpy", specifier = ">=2.4.4,<3" },
+    { name = "pandas", specifier = ">=3.0.3,<4" },
     { name = "plotly", specifier = ">=6.7.0,<7" },
     { name = "psutil", specifier = ">=7.2.2,<8" },
     { name = "pynacl", specifier = ">=1.5.0,<2" },
@@ -1364,15 +1348,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/1f/93/041fca8274050e40e6791f267d82e0e2e27dd165627bd640d3e0e378d877/uvicorn-0.46.0.tar.gz", hash = "sha256:fb9da0926999cc6cb22dc7cd71a94a632f078e6ae47ff683c5c420750fb7413d", size = 88758, upload-time = "2026-04-23T07:16:00.151Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/31/a3/5b1562db76a5a488274b2332a97199b32d0442aca0ed193697fd47786316/uvicorn-0.46.0-py3-none-any.whl", hash = "sha256:bbebbcbed972d162afca128605223022bedd345b7bc7855ce66deb31487a9048", size = 70926, upload-time = "2026-04-23T07:15:58.355Z" },
-]
-
-[[package]]
-name = "websocket-client"
-version = "1.9.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/2c/41/aa4bf9664e4cda14c3b39865b12251e8e7d239f4cd0e3cc1b6c2ccde25c1/websocket_client-1.9.0.tar.gz", hash = "sha256:9e813624b6eb619999a97dc7958469217c3176312b3a16a4bd1bc7e08a46ec98", size = 70576, upload-time = "2025-10-07T21:16:36.495Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/34/db/b10e48aa8fff7407e67470363eac595018441cf32d5e1001567a7aeba5d2/websocket_client-1.9.0-py3-none-any.whl", hash = "sha256:af248a825037ef591efbf6ed20cc5faa03d3b47b9e5a2230a529eeee1c1fc3ef", size = 82616, upload-time = "2025-10-07T21:16:34.951Z" },
 ]
 
 [[package]]
