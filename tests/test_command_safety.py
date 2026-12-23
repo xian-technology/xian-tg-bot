@@ -58,72 +58,63 @@ def edited_message() -> SimpleNamespace:
 
 # --- /send recipient resolution -------------------------------------------
 
-@pytest.mark.parametrize("simulation", [
-    {"status": 1, "result": "Simulation error: contract con_name_service_final does not exist"},
-    {"status": 0, "result": None},
-    {"status": 0, "result": "not-an-address"},
-    # A failed lookup's result is its error text, whatever that text looks like
-    {"status": 1, "result": Wallet("3" * 64).public_key},
-])
-async def test_send_never_uses_unresolved_name_as_recipient(
-    simulation: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import plg.send.send as send_module
+async def send_with(simulation: Any, *args: str) -> tuple[SimpleNamespace, SimpleNamespace]:
+    """Run /send with these arguments while the name registry answers `simulation`."""
+    from plg.send.send import Send
 
-    plugin = plugin_instance(send_module.Send, "send")
-    plugin._cfg = config({"xns_contract": "con_name_service_final", "xns_function": "get_main_name_to_address"})
+    plugin = plugin_instance(Send, "send")
+    plugin._cfg = config({"name_registry": "con_nameservice"})
     client = SimpleNamespace(
         send=AsyncMock(return_value=submission()),
-        simulate=AsyncMock(return_value=simulation),
+        simulate=AsyncMock(side_effect=[simulation]),
+        get_contract_source=AsyncMock(return_value="source"),
         wait_for_tx=AsyncMock(return_value=receipt()),
     )
-    monkeypatch.setattr(send_module, "simulate_tx_async", AsyncMock(return_value=simulation), raising=False)
     plugin.get_wallet = AsyncMock(return_value=Wallet("1" * 64))
     plugin.get_xian = AsyncMock(return_value=client)
     message = edited_message()
     update = SimpleNamespace(message=SimpleNamespace(
         from_user=SimpleNamespace(id=1), reply_text=AsyncMock(return_value=message),
     ))
+    await inspect.unwrap(Send.send_callback)(plugin, update, SimpleNamespace(args=list(args)))
+    return client, message
 
-    await inspect.unwrap(send_module.Send.send_callback)(plugin, update, SimpleNamespace(args=["1", "alice"]))
 
+@pytest.mark.parametrize("recipient", ["al", "a" * 33, "AB" * 32, "al.ice", "Kevin".replace("K", "\u212a"), "<b>bob</b>"])
+async def test_send_refuses_text_that_cannot_be_a_name_without_asking(recipient: str) -> None:
+    client, message = await send_with(None, "1", recipient)
+    client.simulate.assert_not_awaited()
     client.send.assert_not_awaited()
     assert "Not a valid address" in message.edit_text.call_args.args[0]
 
 
-async def test_name_lookup_transport_failure_resolves_nothing() -> None:
-    from plg.send.send import Send
-
-    plugin = plugin_instance(Send, "send")
-    plugin._cfg = config({"xns_contract": "con_xns", "xns_function": "lookup"})
-    client = SimpleNamespace(simulate=AsyncMock(side_effect=ConnectionError("node down")))
-    assert await plugin.resolve_name(client, "alice") is None
+async def test_send_says_that_nobody_has_a_name() -> None:
+    client, message = await send_with({"status": 0, "result": None}, "1", "alice")
+    client.send.assert_not_awaited()
+    assert "Nobody has the name" in message.edit_text.call_args.args[0]
 
 
-async def test_send_resolves_registered_name_to_its_address() -> None:
-    from plg.send.send import Send
+@pytest.mark.parametrize("simulation", [
+    {"status": 1, "result": "Simulation capacity exceeded on this node; retry later"},
+    {"status": 0, "result": "not-an-address"},
+    {"status": 0, "result": "AB" * 32},
+    # A failed lookup's result is its error text, whatever that text looks like
+    {"status": 1, "result": Wallet("3" * 64).public_key},
+    ConnectionError("node down"),
+])
+async def test_send_does_not_mistake_a_failed_lookup_for_an_answer(simulation: Any) -> None:
+    client, message = await send_with(simulation, "1", "alice")
+    client.send.assert_not_awaited()
+    assert "could not be looked up" in message.edit_text.call_args.args[0]
 
-    plugin = plugin_instance(Send, "send")
-    plugin._cfg = config({"xns_contract": "con_name_service_final", "xns_function": "get_main_name_to_address"})
-    address = Wallet("2" * 64).public_key
-    client = SimpleNamespace(
-        send=AsyncMock(return_value=submission()),
-        simulate=AsyncMock(return_value={"status": 0, "result": address}),
-        wait_for_tx=AsyncMock(return_value=receipt()),
-    )
-    plugin.get_wallet = AsyncMock(return_value=Wallet("1" * 64))
-    plugin.get_xian = AsyncMock(return_value=client)
-    message = edited_message()
-    update = SimpleNamespace(message=SimpleNamespace(
-        from_user=SimpleNamespace(id=1), reply_text=AsyncMock(return_value=message),
-    ))
 
-    await inspect.unwrap(Send.send_callback)(plugin, update, SimpleNamespace(args=["1", "alice"]))
-
-    assert client.send.await_args.args[1] == address
-    client.simulate.assert_awaited_once_with(
-        "con_name_service_final", "get_main_name_to_address", {"name": "alice"},
-    )
+@pytest.mark.parametrize("account", [Wallet("2" * 64).public_key, "con_shared_wallet"])
+async def test_send_pays_the_account_behind_a_name_and_shows_it(account: str) -> None:
+    client, message = await send_with({"status": 0, "result": account}, "1", "Alice")
+    client.simulate.assert_awaited_once_with("con_nameservice", "resolve", {"name": "alice"})
+    assert client.send.await_args.args[1] == account
+    for shown in message.edit_text.call_args_list:
+        assert f"alice (<code>{account}</code>)" in shown.args[0]
 
 
 async def test_failed_transfer_reason_is_rendered_as_text_not_markup() -> None:

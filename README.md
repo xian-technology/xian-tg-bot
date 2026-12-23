@@ -164,6 +164,12 @@ a price bound widened by `slippage_percent`: a buy approves and signs
 `max_input` of the sold token, a sell signs `min_out`. The helper reverts if
 the price has moved past the bound.
 
+`/send` accepts an address, a contract or an XSC-006 name such as `alice`. The
+bot asks the contract in `name_registry` (`plg/send/cfg/send.json`, by default
+`con_nameservice`) for the account behind the name, pays that account at once and
+shows the name with the full account. A name nobody has, or a registry that gives
+no answer, stops the payment.
+
 The `/lottery` plugin targets [`con_tg_lottery`](plg/lottery/res/con_tg_lottery.py).
 The library's `con_lottery` requires a separate commitment and reveal flow
 that this plugin does not implement. Before enabling lotteries, check the
