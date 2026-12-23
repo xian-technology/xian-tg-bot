@@ -350,16 +350,6 @@ class TGBFPlugin:
             self.log.bind(**error_context(e), handler='_get_resource_content').error('Resource content read failed')
             await self.notify(e)
 
-    async def get_jobs(self, name=None) -> tuple[Job, ...]:
-        """ Return jobs with given name or all jobs if not name given """
-
-        if name:
-            # Get all jobs with given name
-            return await self.tgb.bot.job_queue.get_jobs_by_name(name)
-        else:
-            # Return all jobs
-            return await self.tgb.bot.job_queue.jobs()
-
     def run_repeating(self, callback, interval, first=0, last=None, data=None, name=None):
         """ Executes the provided callback function indefinitely.
         It will be executed every 'interval' (seconds) time. The
@@ -656,11 +646,6 @@ class TGBFPlugin:
         """ Return path of data directory for given plugin """
         plugin = plugin if plugin else self.name
         return Path(c.DIR_PLG, plugin, c.DIR_DAT)
-
-    def get_plg_path(self, plugin=None) -> Path:
-        """ Return path of given plugin directory """
-        plugin = plugin if plugin else self.name
-        return Path(c.DIR_PLG, plugin)
 
     def get_plugin(self, plugin_name):
         """ Return the plugin with the given name """

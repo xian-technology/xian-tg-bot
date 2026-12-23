@@ -543,20 +543,6 @@ class Buybot(TGBFPlugin):
 
         return None
 
-    async def get_pair_info(self, pair_id):
-        """Get information about a trading pair - now uses blockchain lookup"""
-        return await self.get_pair_tokens(pair_id)
-
-    async def get_token_for_pair(self, pair_id, is_source=True):
-        """Get token contract for a pair ID - now uses blockchain lookup"""
-        pair_info = await self.get_pair_tokens(pair_id)
-
-        if pair_info:
-            token0, token1, _, _ = pair_info
-            return token0 if is_source else token1
-
-        return "Unknown"
-
     @staticmethod
     def _buy_direction(pair, source):
         token0, token1, symbol0, symbol1 = pair

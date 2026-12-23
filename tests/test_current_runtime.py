@@ -147,7 +147,6 @@ async def test_send_command_handles_current_sdk_result(admission: str) -> None:
     plugin.get_wallet = AsyncMock(return_value=wallet)
     plugin.get_xian = AsyncMock(return_value=client)
     plugin._cfg_global = SimpleNamespace(get=lambda *args: "http://127.0.0.1:8080")
-    plugin._tgb.plugins["event"] = SimpleNamespace(is_node_connected=lambda: True)
     await inspect.unwrap(Send.send_callback)(plugin, update, SimpleNamespace(args=["1", receiver]))
     text = message.edit_text.call_args.args[0]
     if admission != "rejected":

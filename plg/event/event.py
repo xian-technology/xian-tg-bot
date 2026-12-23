@@ -359,17 +359,3 @@ class Event(TGBFPlugin):
                 raise
 
         return None
-
-    def is_node_connected(self):
-        """Return current connection status"""
-        return self.is_connected
-
-    async def force_reconnect(self):
-        """Force a reconnection to the websocket"""
-        self.log.info("Forcing reconnection to websocket")
-        self.is_connected = False
-        if self.ws:
-            await self.ws.close()
-        if self.ws_task:
-            self.ws_task.cancel()
-        self.ws_task = asyncio.create_task(self.websocket_loop())
