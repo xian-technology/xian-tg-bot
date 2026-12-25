@@ -1,9 +1,12 @@
+import asyncio
 import html
 import os
 import re
+import time
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Message, Update
 from telegram.ext import CallbackContext, CallbackQueryHandler, CommandHandler
+from xian_py import XianAsync
 
 import constants as con
 import utils as utl
@@ -11,8 +14,14 @@ from logging_setup import error_context, transaction_context
 from plugin import TGBFPlugin
 from transactions import can_confirm_submission, parse_amount
 
+PENDING = "pending_"
+# A deposit that has not reached the contract after a day will not come anymore
+FORGET_AFTER_SECONDS = 86_400
+
 
 class Lottery(TGBFPlugin):
+    # The command and the regular check must not both post one lottery
+    announcing = asyncio.Lock()
 
     async def init(self):
         await self.add_handler(CommandHandler(
@@ -25,6 +34,7 @@ class Lottery(TGBFPlugin):
             pattern=f"^{self.name}_",
             block=False)
         )
+        self.run_repeating(self.announce_pending, 60)
 
     @TGBFPlugin.logging()
     @TGBFPlugin.send_typing()
@@ -124,8 +134,6 @@ class Lottery(TGBFPlugin):
                 await update.message.reply_text(f"{con.ERROR} {html.escape(str(e))}")
                 return
 
-            tx_hash = approve.tx_hash
-
             if can_confirm_submission(approve):
                 try:
                     success, result = await self.confirm_tx(xian, approve)
@@ -139,8 +147,11 @@ class Lottery(TGBFPlugin):
                 await update.message.reply_text(f"{con.ERROR} {html.escape(str(approve.message))}")
                 return
 
+        ticker = await xian.get_state(token_contract, 'metadata', 'token_symbol')
+        pending_key = await self.remember(update.message, wallet.public_key, amount, ticker or token_contract)
+
         kwargs = {
-            'lottery_id': update.message.id,
+            'lottery_id': lottery_id,
             'token_contract': token_contract,
             'total_amount': amount
         }
@@ -155,53 +166,77 @@ class Lottery(TGBFPlugin):
             await update.message.reply_text(f"{con.ERROR} {html.escape(str(e))}")
             return
 
-        tx_hash = send.tx_hash
-
-        async def tx_result(success: str, result: str):
-            if success:
-                explorer_url = self.cfg_global.get('xian', 'explorer')
-                link = f'<a href="{explorer_url}/tx/{tx_hash}">View Transaction on Explorer</a>'
-
-                from_user = update.message.from_user
-                creator = "@" + from_user.username if from_user.username else from_user.first_name
-                creator = html.escape(creator)
-                creator = creator if creator.startswith('@') else f'<code>{creator}</code>'
-
-                ticker = await xian.get_state(
-                    token_contract,
-                    'metadata',
-                    'token_symbol'
-                )
-
-                token = html.escape(str(ticker if ticker else token_contract))
-
-                msg = (f'{con.LUCK} <b>New Lottery started!</b>\n\n'
-                       f'<code>LotteryID:</code> <code>{lottery_id}</code>\n'
-                       f'<code>From User:</code> {creator}\n'
-                       f'<code>Deposited:</code> <code>{amount}</code> <code>{token}</code>\n'
-                       f'<code>User Pool:</code> <code>0</code>\n\n'
-                       f'By pressing the button "Participate!" you take part in the lottery '
-                       f'and have a chance to win the deposited amount!')
-
-                await self.kv_set(str(lottery_id), msg)
-
-                banner = os.path.join(self.get_res_path(), "banner.jpg")
-
-                await context.bot.send_photo(
-                    chat_id=update.message.chat_id,
-                    photo=open(banner, "rb"),
-                    caption=f'{msg}\n\n{link}',
-                    reply_markup=self.lottery_buttons(lottery_id)
-                )
-            else:
-                await update.message.reply_text(f"{con.ERROR} {html.escape(str(result))}")
-                return
-
-        if can_confirm_submission(send):
-            await self.confirm_tx(xian, send, tx_result)
-        else:
-            await update.message.reply_text(f"{con.ERROR} {html.escape(str(send.message))}")
+        success, result = await self.confirm_tx(xian, send)
+        if success:
+            url = f"{self.cfg_global.get('xian', 'explorer')}/tx/{send.tx_hash}"
+            await self.announce(xian, pending_key, f'<a href="{url}">View Transaction on Explorer</a>')
             return
+        if success is False:
+            await self.kv_del(pending_key)
+        await update.message.reply_text(f"{con.ERROR} {html.escape(str(result))}")
+
+    async def remember(self, message: Message, creator_address: str, amount, token: str) -> str:
+        """Note a lottery before its deposit is sent; only its message has the button that ends it."""
+        from_user = message.from_user
+        creator = "@" + from_user.username if from_user.username else from_user.first_name
+        creator = html.escape(creator)
+        creator = creator if creator.startswith('@') else f'<code>{creator}</code>'
+
+        key = f'{PENDING}{message.chat_id}_{message.id}'
+        await self.kv_set(key, {
+            'lottery_id': message.id,
+            'chat_id': message.chat_id,
+            'creator': creator_address,
+            'since': time.time(),
+            'text': (f'{con.LUCK} <b>New Lottery started!</b>\n\n'
+                     f'<code>LotteryID:</code> <code>{message.id}</code>\n'
+                     f'<code>From User:</code> {creator}\n'
+                     f'<code>Deposited:</code> <code>{amount}</code> <code>{html.escape(str(token))}</code>\n'
+                     f'<code>User Pool:</code> <code>0</code>\n\n'
+                     f'By pressing the button "Participate!" you take part in the lottery '
+                     f'and have a chance to win the deposited amount!'),
+        })
+        return key
+
+    async def announce(self, xian: XianAsync, key: str, link: str = ''):
+        """Post a lottery that the contract holds, or forget one that never started."""
+        async with self.announcing:
+            pending = await self.kv_get(key)
+            if pending is None:
+                return  # Posted in the meantime
+            active = await self.is_active(xian, pending)
+            if active:
+                await self.post(pending, link)
+            if active or time.time() - pending['since'] > FORGET_AFTER_SECONDS:
+                await self.kv_del(key)
+
+    async def is_active(self, xian: XianAsync, pending: dict) -> bool:
+        # Message numbers repeat between chats, so the creator has to match, too
+        contract, lottery_id = self.cfg.get("contract"), pending['lottery_id']
+        return (await xian.get_state(contract, 'data', lottery_id, 'state') == 'ACTIVE'
+                and await xian.get_state(contract, 'data', lottery_id, 'creator') == pending['creator'])
+
+    async def post(self, pending: dict, link: str):
+        lottery_id = pending['lottery_id']
+        await self.kv_set(str(lottery_id), pending['text'])
+        with open(os.path.join(self.get_res_path(), "banner.jpg"), "rb") as banner:
+            await self.tgb.bot.bot.send_photo(
+                chat_id=pending['chat_id'],
+                photo=banner,
+                caption=f"{pending['text']}\n\n{link}".strip(),
+                reply_markup=self.lottery_buttons(lottery_id)
+            )
+
+    async def announce_pending(self, _context: CallbackContext = None):
+        keys = [key for key in await self.kv_all() if key.startswith(PENDING)]
+        if not keys:
+            return
+        xian = await self.get_xian()
+        for key in keys:
+            try:
+                await self.announce(xian, key)
+            except Exception as e:
+                self.log.bind(**error_context(e), handler='announce_pending').error('Lottery message failed')
 
     def lottery_buttons(self, lottery_id: int):
         menu = utl.build_menu(
