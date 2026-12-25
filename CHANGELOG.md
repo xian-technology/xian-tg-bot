@@ -6,8 +6,15 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-tg-bot/
 
 ## Unreleased
 
+### Added
+
+- `TG_TOKEN_FILE` reads the bot token from a file, as documented.
+
 ### Changed
 
+- The bot checks its settings before it starts and names each wrong one. A
+  second bot on the same wallets refuses to start: both could carry out one
+  payment command.
 - `/send` pays names from the current name registry (XSC-006) and shows the
   full account.
 - Anonymous group admins, channels and bots no longer get a wallet, because
@@ -15,5 +22,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-tg-bot/
 
 ### Fixed
 
+- A lottery is posted even if the node or Telegram failed after the deposit.
+  Without its message nobody could end it, and the deposit stayed locked.
+- Settings can be saved when the temporary folder is on another file system.
 - Token names from the chain are shown as plain text. A token could place its
   own link in messages of the bot.

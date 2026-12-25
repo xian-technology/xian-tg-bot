@@ -15,8 +15,8 @@ from xian_py.config import TransportConfig
 from xian_py.nonce import NonceState
 
 import constants as con
-from config import ConfigManager
-from credentials import WALLET_KEY, SecretError
+from config import ConfigError, ConfigManager
+from credentials import TELEGRAM_TOKEN, WALLET_KEY, SecretError, read_secret
 from kv_store import KeyValueStore
 from logging_setup import configure_logging, error_context
 from plugin import (
@@ -25,6 +25,7 @@ from plugin import (
     PluginManifest,
     TGBFPlugin,
 )
+from startup import StartupError, check_settings, single_instance
 from wallet_crypto import (
     WalletCipher,
     WalletKeyError,
@@ -322,7 +323,7 @@ class TelegramBot:
         return plugin_cls
 
 
-def run():
+def run() -> int:
     # Load data from .env file
     load_dotenv()
 
@@ -334,10 +335,14 @@ def run():
 
     bot = TelegramBot()
     try:
-        asyncio.run(bot.run(
-            ConfigManager(con.DIR_CFG / con.FILE_CFG),
-            os.getenv('TG_TOKEN'))
-        )
+        token = read_secret(TELEGRAM_TOKEN)
+        config = ConfigManager(con.DIR_CFG / con.FILE_CFG)
+        check_settings(config, token)
+        with single_instance(con.DIR_DAT):
+            asyncio.run(bot.run(config, token))
+    except (SecretError, ConfigError, StartupError) as exc:
+        logger.error(f"The bot cannot start: {exc}")
+        return 1
     except KeyboardInterrupt:
         logger.info("Interrupted by user, shutting down...")
         try:
@@ -348,7 +353,8 @@ def run():
 
     finally:
         logger.remove()
+    return 0
 
 
 if __name__ == "__main__":
-    run()
+    sys.exit(run())

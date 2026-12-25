@@ -136,7 +136,9 @@ class ConfigManager:
         temp_name = None
         try:
             self._cfg_file.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as tmp:
+            with tempfile.NamedTemporaryFile(
+                "w", encoding="utf-8", delete=False, dir=self._cfg_file.parent
+            ) as tmp:
                 json.dump(self._cfg, tmp, indent=4, sort_keys=True)
                 tmp.flush()
                 os.fsync(tmp.fileno())
