@@ -24,30 +24,16 @@ jobs:
       contents: write
     steps:
       - name: Check out release tag
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-        with:
-          fetch-depth: 0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Read release notes
+      - name: Check the release
         id: notes
-        uses: xian-technology/xian-meta/.github/actions/release-notes@c9971a845320d885aacc4932731b96a7df353261 # main
-
-      - name: Require a commit on main
-        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
+        uses: xian-technology/xian-meta/.github/actions/check-release@46aad7cfbdef45b0964f031282e79685f8733a74 # main
         with:
-          version: "0.13.9"
-
-      - name: Require the version named by the tag
-        run: test "v$(uv version --short)" = "$GITHUB_REF_NAME"
+          versions: pyproject.toml
 
       - name: Create GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_NOTES: ${{ steps.notes.outputs.notes }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "xian-tg-bot ${GITHUB_REF_NAME#v}" \
-            --notes "$RELEASE_NOTES" --generate-notes
+        uses: xian-technology/xian-meta/.github/actions/github-release@46aad7cfbdef45b0964f031282e79685f8733a74 # main
+        with:
+          name: xian-tg-bot
+          notes: ${{ steps.notes.outputs.notes }}
