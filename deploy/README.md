@@ -1,4 +1,6 @@
-# PM2 daemon retention (Linux host example)
+# Deploy
+
+Retention for the log of the PM2 daemon, as an example for a Linux host.
 
 The application already bounds its own `log/bot.log` and archives. This template
 covers only PM2's separate daemon `pm2.log`, which can grow during restart loops.
