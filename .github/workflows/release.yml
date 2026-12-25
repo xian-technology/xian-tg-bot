@@ -1,6 +1,6 @@
 name: Release
 
-# Push an annotated tag vX.Y.Z on main. The text below its first line becomes the release notes.
+# Push an annotated tag vX.Y.Z on main. Its section in CHANGELOG.md becomes the release notes.
 on:
   push:
     tags:
