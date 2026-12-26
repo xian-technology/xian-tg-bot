@@ -26,6 +26,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-tg-bot/
   invited a second payment. The bot now looks up what happened to it.
 - A lottery is posted even if the node or Telegram failed after the deposit.
   Without its message nobody could end it, and the deposit stayed locked.
+- When the node fails, chats no longer read its address, which can contain an
+  access key.
 - Settings can be saved when the temporary folder is on another file system.
 - Token names from the chain are shown as plain text. A token could place its
   own link in messages of the bot.

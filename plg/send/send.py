@@ -7,7 +7,7 @@ from telegram.ext import CallbackContext, CommandHandler
 import constants as con
 from logging_setup import error_context, transaction_context
 from plugin import TGBFPlugin
-from transactions import can_confirm_submission, parse_amount
+from transactions import can_confirm_submission, error_text, parse_amount
 
 # Names are checked before lowercasing: other alphabets have letters that become ASCII ones.
 NAME = re.compile(r'[A-Za-z0-9]{3,32}')
@@ -144,7 +144,7 @@ class Send(TGBFPlugin):
         except Exception as e:
             self.log.bind(**error_context(e), handler='send_callback').error('Send callback failed')
             await self.notify(e)
-            await message.edit_text(f"{con.ERROR} {html.escape(str(e))}")
+            await message.edit_text(f"{con.ERROR} {html.escape(error_text(e))}")
             return
 
         tx_hash = send.tx_hash

@@ -8,6 +8,7 @@ import dex_pairs
 from dex_candles import Timeframe, market, request_or_reply
 from logging_setup import error_context
 from plugin import TGBFPlugin
+from transactions import error_text
 from utils import utc_now
 
 XIAN_TOTAL_SUPPLY = 111_111_111
@@ -35,7 +36,7 @@ class Price(TGBFPlugin):
         try:
             await message.edit_text(await self.price_text(*request))
         except Exception as e:
-            await message.edit_text(f"{con.ERROR} Error fetching price: {html.escape(str(e))}")
+            await message.edit_text(f"{con.ERROR} Error fetching price: {html.escape(error_text(e))}")
             self.log.bind(**error_context(e), handler='price_callback').error('Price callback failed')
             await self.notify(e)
 

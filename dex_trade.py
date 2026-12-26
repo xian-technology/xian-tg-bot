@@ -29,6 +29,7 @@ from transactions import (
     can_confirm_submission,
     decode_trade_amount,
     encode_trade_amount,
+    error_text,
     parse_amount,
     trade_amount,
     trade_deadline,
@@ -237,7 +238,7 @@ class DexTradePlugin(TGBFPlugin):
         handler = f'confirm_{self.side.name}_callback'
         self.log.bind(**error_context(error), handler=handler).error(f'Confirm {self.side.name} callback failed')
         await self.notify(error)
-        await message.edit_text(f"{con.ERROR} {html.escape(str(error))}")
+        await message.edit_text(f"{con.ERROR} {html.escape(error_text(error))}")
 
     async def _bound_with_allowance(self, xian: Any, order: Order, message: Any) -> Decimal | None:
         """The signed price bound, once the sold token's allowance covers the trade."""

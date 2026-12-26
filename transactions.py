@@ -5,8 +5,9 @@ from decimal import Decimal
 from fractions import Fraction
 from typing import Any
 
+import aiohttp
 from xian_py import XianAsync
-from xian_py.exception import XianException
+from xian_py.exception import TransportError, XianException
 from xian_py.models import TransactionSubmission
 from xian_runtime_types.decimal import canonical_fixed
 from xian_runtime_types.numeric_wire import decode_wire_numbers
@@ -56,6 +57,14 @@ def split_amount(total: Decimal, recipients: int) -> Decimal:
     units = Fraction(total) * 10_000 // recipients
     whole, fraction = divmod(units, 10_000)
     return Decimal(f"{whole}.{fraction:04d}")
+
+
+def error_text(error: Exception) -> str:
+    """What a chat may read about a failure: connection errors carry the operator's node address."""
+    cause = getattr(error, "ex", None) or error
+    if isinstance(error, TransportError) or isinstance(cause, (aiohttp.ClientError, TimeoutError)):
+        return "The node did not answer. Try again later."
+    return str(error)
 
 
 def can_confirm_submission(submission: TransactionSubmission) -> bool:

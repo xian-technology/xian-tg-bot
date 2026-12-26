@@ -7,7 +7,7 @@ from telegram.ext import CallbackContext, CommandHandler
 import constants as con
 from logging_setup import error_context
 from plugin import TGBFPlugin
-from transactions import trade_amount
+from transactions import error_text, trade_amount
 
 
 class Balance(TGBFPlugin):
@@ -47,7 +47,7 @@ class Balance(TGBFPlugin):
                     balances += f'<code>{balance_str}</code>\n'
 
         except Exception as e:
-            await message.edit_text(f"{con.ERROR} {html.escape(str(e))}")
+            await message.edit_text(f"{con.ERROR} {html.escape(error_text(e))}")
             self.log.bind(**error_context(e), handler='balance_callback').error('Balance callback failed')
             await self.notify(e)
             return

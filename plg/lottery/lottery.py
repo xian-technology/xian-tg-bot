@@ -12,7 +12,7 @@ import constants as con
 import utils as utl
 from logging_setup import error_context, transaction_context
 from plugin import TGBFPlugin
-from transactions import can_confirm_submission, parse_amount
+from transactions import can_confirm_submission, error_text, parse_amount
 
 PENDING = "pending_"
 # A deposit that has not reached the contract after a day will not come anymore
@@ -110,7 +110,7 @@ class Lottery(TGBFPlugin):
                 amount = int(amount)
         except Exception as e:
             await update.message.reply_text(
-                f"{con.ERROR} {html.escape(str(e))}"
+                f"{con.ERROR} {html.escape(error_text(e))}"
             )
             return
 
@@ -120,7 +120,7 @@ class Lottery(TGBFPlugin):
         except Exception as e:
             self.log.bind(**error_context(e), handler='lottery_callback').error('Lottery callback failed')
             await self.notify(e)
-            await update.message.reply_text(f"{con.ERROR} {html.escape(str(e))}")
+            await update.message.reply_text(f"{con.ERROR} {html.escape(error_text(e))}")
             return
 
         if approved_amount < amount:
@@ -131,7 +131,7 @@ class Lottery(TGBFPlugin):
             except Exception as e:
                 self.log.bind(**error_context(e), handler='lottery_callback').error('Lottery callback failed')
                 await self.notify(e)
-                await update.message.reply_text(f"{con.ERROR} {html.escape(str(e))}")
+                await update.message.reply_text(f"{con.ERROR} {html.escape(error_text(e))}")
                 return
 
             if can_confirm_submission(approve):
@@ -163,7 +163,7 @@ class Lottery(TGBFPlugin):
         except Exception as e:
             self.log.bind(**error_context(e), handler='lottery_callback').error('Lottery callback failed')
             await self.notify(e)
-            await update.message.reply_text(f"{con.ERROR} {html.escape(str(e))}")
+            await update.message.reply_text(f"{con.ERROR} {html.escape(error_text(e))}")
             return
 
         success, result = await self.confirm_tx(xian, send)
@@ -343,7 +343,7 @@ class Lottery(TGBFPlugin):
                 await self.notify(e)
                 await context.bot.answer_callback_query(
                     update.callback_query.id,
-                    f"{con.ERROR} {e}"
+                    f"{con.ERROR} {error_text(e)[:180]}"
                 )
 
         # END lottery
@@ -414,7 +414,7 @@ class Lottery(TGBFPlugin):
                 await self.notify(e)
                 await context.bot.answer_callback_query(
                     update.callback_query.id,
-                    f"{con.ERROR} {e}"
+                    f"{con.ERROR} {error_text(e)[:180]}"
                 )
 
         # Unknown button command

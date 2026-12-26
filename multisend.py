@@ -21,7 +21,7 @@ from xian_runtime_types.decimal import CONTEXT
 import constants as con
 from logging_setup import error_context, transaction_context
 from plugin import SHARED_SENDERS, TGBFPlugin
-from transactions import can_confirm_submission, parse_amount, split_amount
+from transactions import can_confirm_submission, error_text, parse_amount, split_amount
 from utils import sqlite_utc
 
 UNKNOWN_CONTRACT = (
@@ -169,7 +169,7 @@ class MultisendPlugin(TGBFPlugin):
     async def _fail(self, message: Any, error: Exception) -> None:
         self.log.bind(**error_context(error), handler='rain_callback').error('Rain callback failed')
         await self.notify(error)
-        await message.edit_text(f"{con.ERROR} {html.escape(str(error))}")
+        await message.edit_text(f"{con.ERROR} {html.escape(error_text(error))}")
 
     async def _ensure_allowance(self, xian: Any, request: Request, distribution: Distribution) -> bool:
         """Approve exactly what this distribution transfers when the allowance is short."""

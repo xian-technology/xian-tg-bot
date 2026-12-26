@@ -6,7 +6,7 @@ from telegram.ext import CallbackContext, CommandHandler
 import constants as con
 from logging_setup import error_context, transaction_context
 from plugin import TGBFPlugin
-from transactions import can_confirm_submission, parse_amount
+from transactions import can_confirm_submission, error_text, parse_amount
 
 
 class Tip(TGBFPlugin):
@@ -111,7 +111,7 @@ class Tip(TGBFPlugin):
         except Exception as e:
             self.log.bind(**error_context(e), handler='tip_callback').error('Tip callback failed')
             await self.notify(e)
-            await message.edit_text(f"{con.ERROR} {html.escape(str(e))}")
+            await message.edit_text(f"{con.ERROR} {html.escape(error_text(e))}")
             return
 
         tx_hash = send.tx_hash

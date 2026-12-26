@@ -12,7 +12,7 @@ import constants as con
 from credentials import FAUCET_PRIVKEY, SecretError, read_secret
 from logging_setup import error_context, transaction_context
 from plugin import TGBFPlugin
-from transactions import can_confirm_submission, parse_amount
+from transactions import can_confirm_submission, error_text, parse_amount
 
 
 class FaucetNotConfiguredError(RuntimeError):
@@ -144,7 +144,7 @@ class Testnet(TGBFPlugin):
             except Exception as e:
                 self.log.bind(**error_context(e), handler='handle_claim').error('Handle claim failed')
                 await self.notify(e)
-                await message.edit_text(f"{con.ERROR} {html.escape(str(e))}")
+                await message.edit_text(f"{con.ERROR} {html.escape(error_text(e))}")
                 return
 
             # Save claim time
@@ -163,10 +163,10 @@ class Testnet(TGBFPlugin):
 
         except (FaucetNotConfiguredError, SecretError) as e:
             self.log.bind(**error_context(e), handler='handle_claim').error('Faucet key unavailable')
-            await self.notify(f"Faucet key unavailable: {html.escape(str(e))}")
+            await self.notify(f"Faucet key unavailable: {html.escape(error_text(e))}")
             await message.edit_text(f"{con.ERROR} The faucet is not configured")
         except ValueError as e:
-            await message.edit_text(f"{con.ERROR} {html.escape(str(e))}")
+            await message.edit_text(f"{con.ERROR} {html.escape(error_text(e))}")
         except Exception as e:
             self.log.bind(**error_context(e), handler='handle_claim').error('Handle claim failed')
             await self.notify(e)
@@ -208,7 +208,7 @@ class Testnet(TGBFPlugin):
             except Exception as e:
                 self.log.bind(**error_context(e), handler='handle_send').error('Handle send failed')
                 await self.notify(e)
-                await message.edit_text(f"{con.ERROR} {html.escape(str(e))}")
+                await message.edit_text(f"{con.ERROR} {html.escape(error_text(e))}")
                 return
 
             tx_hash = send.tx_hash

@@ -8,7 +8,7 @@ from telegram.ext import CallbackContext, MessageHandler, filters
 import constants as con
 from logging_setup import error_context, transaction_context
 from plugin import TGBFPlugin
-from transactions import can_confirm_submission
+from transactions import can_confirm_submission, error_text
 
 
 def parse_caption(caption: str | None) -> dict[str, str]:
@@ -76,7 +76,7 @@ class Submit(TGBFPlugin):
         except Exception as e:
             self.log.bind(**error_context(e), handler='submit_callback').error('Submit callback failed')
             await self.notify(e)
-            await message.edit_text(f"{con.ERROR} {html.escape(str(e))}")
+            await message.edit_text(f"{con.ERROR} {html.escape(error_text(e))}")
             return
 
         tx_hash = deploy.tx_hash

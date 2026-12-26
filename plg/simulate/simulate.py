@@ -9,6 +9,7 @@ from xian_py.transaction import simulate_tx_async
 import constants as con
 from logging_setup import error_context, transaction_context
 from plugin import TGBFPlugin
+from transactions import error_text
 
 
 class Simulate(TGBFPlugin):
@@ -55,7 +56,7 @@ class Simulate(TGBFPlugin):
         except Exception as e:
             self.log.bind(**error_context(e), handler='simulate_callback').error('Simulate callback failed')
             await self.notify(e)
-            await message.edit_text(f"{con.ERROR} {html.escape(str(e))}")
+            await message.edit_text(f"{con.ERROR} {html.escape(error_text(e))}")
             return
 
         status = True if simulate['status'] == 0 else False
