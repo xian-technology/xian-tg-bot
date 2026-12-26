@@ -159,3 +159,8 @@ def test_a_setting_is_saved_when_the_temporary_folder_is_elsewhere(tmp_path: Pat
     config = ConfigManager(tmp_path / "cfg/global.json")
     config.set("chain", "xian", "chain_id")
     assert ConfigManager(config.path).get("xian", "chain_id") == "chain"
+
+
+def test_the_shipped_settings_name_no_administrator() -> None:
+    shipped = json.loads((Path(__file__).parents[1] / "cfg/global.json").read_text())
+    assert shipped["admin_tg_id"] is None

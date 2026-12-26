@@ -73,7 +73,7 @@ def telegram() -> SimpleNamespace:
     return SimpleNamespace(send_photo=AsyncMock())
 
 
-async def start(plugin: Any, message_id: int = 5) -> AsyncMock:
+async def start(plugin: Any, message_id: int = 5) -> Any:
     reply = AsyncMock()
     update = SimpleNamespace(message=SimpleNamespace(
         id=message_id, chat_id=-100, reply_text=reply,
@@ -181,3 +181,41 @@ async def test_the_check_runs_with_the_plugin(lottery: Any) -> None:
     plugin.run_repeating = lambda callback, interval, **_kwargs: jobs.append((callback, interval))
     await plugin.init()
     assert jobs == [(plugin.announce_pending, 60)]
+
+
+async def show(plugin: Any, chat_id: int = 1) -> Any:
+    """The creator asks for their lotteries, here in a private chat with the bot."""
+    reply = AsyncMock()
+    update = SimpleNamespace(message=SimpleNamespace(
+        id=99, chat_id=chat_id, reply_text=reply, from_user=SimpleNamespace(id=1, username="alice", first_name="Alice"),
+    ))
+    context = SimpleNamespace(args=["show"], bot=plugin.tgb.bot.bot)
+    await inspect.unwrap(type(plugin).lottery_callback)(plugin, update, context)
+    return reply
+
+
+async def test_the_creator_gets_the_message_of_a_running_lottery_again(lottery: Any) -> None:
+    chain, bot = Chain(), telegram()
+    plugin = lottery(chain, bot)
+    await start(plugin, 5)
+    await start(plugin, 6)
+    await start(plugin, 7)
+    await plugin.kv_set("5", plugin.update_user_pool(await plugin.kv_get("5")))
+    chain.data[6, "state"] = "FINISHED"
+    chain.data[7, "creator"] = "b" * 64
+    bot.send_photo.reset_mock()
+
+    await show(plugin)
+
+    assert bot.send_photo.await_count == 1
+    post = bot.send_photo.await_args.kwargs
+    assert post["chat_id"] == 1
+    assert "<code>User Pool:</code> <code>1</code>" in post["caption"]
+    assert post["reply_markup"].inline_keyboard[0][1].callback_data == "lottery_5_end"
+
+
+async def test_without_a_running_lottery_there_is_nothing_to_show(lottery: Any) -> None:
+    bot = telegram()
+    reply = await show(lottery(Chain(), bot))
+    assert "no running lottery" in reply.await_args.args[0]
+    assert not bot.send_photo.await_count

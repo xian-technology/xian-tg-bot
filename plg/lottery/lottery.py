@@ -53,6 +53,10 @@ class Lottery(TGBFPlugin):
         wallet = await self.get_wallet(user_id)
         xian = await self.get_xian(wallet=wallet)
 
+        if context.args == ["show"]:
+            await self.show_running(update.message, xian, wallet.public_key)
+            return
+
         lottery_contract = self.cfg.get("contract")
         lottery_id = update.message.id
         token_contract = ""
@@ -226,6 +230,19 @@ class Lottery(TGBFPlugin):
                 caption=f"{pending['text']}\n\n{link}".strip(),
                 reply_markup=self.lottery_buttons(lottery_id)
             )
+
+    async def show_running(self, message: Message, xian: XianAsync, creator: str):
+        """Post the creator's running lotteries again, for when their message is gone."""
+        found = False
+        for key in await self.kv_all():
+            if not key.isdecimal():
+                continue
+            lottery = {'lottery_id': int(key), 'chat_id': message.chat_id, 'creator': creator}
+            if await self.is_active(xian, lottery):
+                await self.post({**lottery, 'text': await self.kv_get(key)}, '')
+                found = True
+        if not found:
+            await message.reply_text(f"{con.ERROR} You have no running lottery")
 
     async def announce_pending(self, _context: CallbackContext = None):
         keys = [key for key in await self.kv_all() if key.startswith(PENDING)]

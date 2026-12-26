@@ -106,6 +106,9 @@ Global settings are in `cfg/global.json`:
 }
 ```
 
+Put your own Telegram user ID into `admin_tg_id`. The bot does not start without it,
+because this account may use the administrator commands.
+
 Keep `webserver_host` on loopback. The web API has no login, and `/address/{telegram_id}`
 maps a Telegram user to their wallet address. Bind another host (`0.0.0.0`, or `::` for
 IPv6) only behind a proxy or firewall that restricts access.

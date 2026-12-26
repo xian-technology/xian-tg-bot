@@ -8,10 +8,15 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-tg-bot/
 
 ### Added
 
+- `/lottery show` posts your running lotteries again. If their message was
+  deleted, nobody could end them and the deposit stayed locked.
 - `TG_TOKEN_FILE` reads the bot token from a file, as documented.
 
 ### Changed
 
+- `admin_tg_id` in `cfg/global.json` is empty, and the bot does not start until
+  you set it. The file named a real account, which became administrator of every
+  bot whose owner missed the line.
 - The bot checks its settings before it starts and names each wrong one. A
   second bot on the same wallets refuses to start: both could carry out one
   payment command.
