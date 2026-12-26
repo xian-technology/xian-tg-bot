@@ -22,6 +22,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-tg-bot/
 
 ### Fixed
 
+- A payment whose answer from the node got lost was shown as failed, which
+  invited a second payment. The bot now looks up what happened to it.
 - A lottery is posted even if the node or Telegram failed after the deposit.
   Without its message nobody could end it, and the deposit stayed locked.
 - Settings can be saved when the temporary folder is on another file system.

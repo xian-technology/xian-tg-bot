@@ -18,6 +18,7 @@ from telegram import Chat, Message, Update
 from telegram.constants import ChatAction, ChatID
 from telegram.ext import BaseHandler, CallbackContext, CallbackQueryHandler, Job
 from xian_py import NonceReservationError, XianAsync, XianClientConfig
+from xian_py.exception import TransportError
 from xian_py.hybrid import committed_policy_version, parse_policy_version
 from xian_py.models import TransactionSubmission
 from xian_py.nonce import NonceState
@@ -59,6 +60,12 @@ class SharedXian(XianAsync):
         except NonceReservationError:
             self._shared_states.pop((self.chain_id, self.wallet.public_key), None)
             raise
+        except TransportError as e:
+            if "tx_hash" not in e.details:
+                raise  # never broadcast
+            # The node may have taken it. Only the receipt can tell, so this
+            # is a submission to confirm and not a failure to try again.
+            return TransactionSubmission.from_dict({**e.details, "submitted": True, "admission": "unknown"})
 
 
 # Telegram reports every anonymous admin, every message sent as a channel and
