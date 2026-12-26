@@ -289,8 +289,8 @@ async def test_unresolved_bot_wallet_send_falls_back_to_the_committed_nonce(
     monkeypatch.setattr(transport, "broadcast_tx_wait_async", broadcast)
     try:
         wallet = Wallet("1" * 64)
-        with pytest.raises(TransportError):
-            await (await plugin.get_xian(wallet=wallet)).send_tx("currency", "transfer", {}, chi=1000)
+        lost = await (await plugin.get_xian(wallet=wallet)).send_tx("currency", "transfer", {}, chi=1000)
+        assert (lost.admission, lost.nonce) == ("unknown", 7)
         with pytest.raises(NonceReservationError):
             await (await plugin.get_xian(wallet=wallet)).send_tx("currency", "transfer", {}, chi=1000)
         # At most one of the lost transaction and this one can use nonce 7.
