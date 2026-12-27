@@ -87,3 +87,23 @@ async def test_an_upload_reports_whether_the_plugin_runs(
     (text,), _ = message.reply_text.await_args
     assert said in text
     assert ("\N{WHITE HEAVY CHECK MARK}" in text) == outcome[0]
+
+
+async def test_a_corrected_upload_replaces_one_that_did_not_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A broken upload leaves the plugin disabled, so it is not among the loaded ones.
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "plg/tip").mkdir(parents=True)
+    plugin = object.__new__(Update)
+    plugin._tgb = SimpleNamespace(plugins={}, enable_plugin=AsyncMock(return_value=(True, "enabled")))
+    update = object.__new__(telegram.Update)
+    update._frozen = False
+
+    for file_name in ("tip.py", "other.py", "...py"):
+        update.message = AsyncMock(spec=telegram.Message)
+        update.message.document = SimpleNamespace(file_name=file_name)
+        update.message.effective_attachment = AsyncMock()
+        await inspect.unwrap(Update.update_callback)(plugin, update, None)
+
+    plugin.tgb.enable_plugin.assert_awaited_once_with("tip")

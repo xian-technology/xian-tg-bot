@@ -67,7 +67,9 @@ class Update(TGBFPlugin):
                 self.log.warning(f"{con.ERROR} Wrong file format for update")
                 return
 
-            if plugin_name not in self.plugins.keys():
+            # Not the loaded plugins: a broken upload disables its plugin, and
+            # the corrected file has to be accepted
+            if plugin_name not in [entry.name for entry in con.DIR_PLG.iterdir() if entry.is_dir()]:
                 return
 
             file = await update.message.effective_attachment.get_file()
