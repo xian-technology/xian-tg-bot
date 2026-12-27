@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -120,9 +121,20 @@ async def test_an_old_key_is_kept_and_its_user_gets_a_new_address(plugin: TGBFPl
 async def test_every_network_has_its_own_address(plugin: TGBFPlugin, chain: Chain) -> None:
     first = await plugin.get_wallet(23)
     chain.network = "xian-test-2"
+    plugin.cfg_global.set("", "xian", "node")
     second = await plugin.get_wallet(23, node=NODE, chain_id="xian-test-2")
+    plugin.cfg_global.set(NODE, "xian", "node")
     assert second.public_key != first.public_key and second.chain_id == "xian-test-2"
     assert (await plugin.get_wallet(23)).public_key == first.public_key
+
+
+async def test_an_old_key_sends_without_an_account(plugin: TGBFPlugin, chain: Chain) -> None:
+    chain.policy = None
+    wallet = await plugin.get_wallet(23)
+    chain.balances[wallet.public_key] = Decimal(5)
+    client = await plugin.get_xian(wallet=wallet)
+    assert (await client.send(1, "ab" * 32)).submitted
+    assert [payload["function"] for payload in chain.executed] == ["transfer"]
 
 
 async def test_shared_senders_get_no_address(plugin: TGBFPlugin, chain: Chain) -> None:

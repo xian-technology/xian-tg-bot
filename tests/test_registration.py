@@ -143,6 +143,22 @@ async def test_the_daily_limit(world: World, monkeypatch: pytest.MonkeyPatch) ->
     assert (await world.send(3))[0]
 
 
+async def test_a_limit_of_zero_opens_no_account(world: World) -> None:
+    world.settings["per_day"] = 0
+    await world.tip(7, "5")
+    with pytest.raises(AccountError, match="Try again in 24 hours"):
+        await world.send(7)
+    assert world.chain.sent == []
+
+
+async def test_the_reserve_also_covers_the_fee_of_the_payment(world: World) -> None:
+    world.chain.balances[world.operator] = 50 + FEE + Decimal("0.6")
+    await world.tip(7, "5")
+    with pytest.raises(AccountError, match="tomorrow"):
+        await world.send(7)
+    assert world.chain.sent == []
+
+
 async def test_the_reserve_of_the_operator(world: World) -> None:
     transfer = Decimal(326) / 500
     world.chain.balances[world.operator] = 50 + FEE + transfer
@@ -180,6 +196,14 @@ async def test_a_wrong_setting_pays_nothing(world: World, wrong: dict) -> None:
     assert world.chain.sent == []
     [alert] = world.alerts
     assert next(iter(wrong)) in alert
+
+
+@pytest.mark.parametrize(("seconds", "text"), [
+    (-1, "1 minute"), (60, "1 minute"), (61, "2 minutes"), (59 * 60, "59 minutes"),
+    (3600, "1 hour"), (3601, "2 hours"), (86_400, "24 hours"),
+])
+def test_when_to_try_again(seconds: float, text: str) -> None:
+    assert registration.duration(seconds) == text
 
 
 # --- the operator's account ----------------------------------------------------------
@@ -223,7 +247,8 @@ async def test_without_the_operators_account_addresses_receive_but_do_not_spend(
     assert str(world.folder) not in str(failure.value) and PASSWORD not in str(failure.value)
     assert world.chain.sent == []
     [alert] = world.alerts
-    assert "OPERATOR" in alert and PASSWORD not in alert
+    assert "OPERATOR" in alert and PASSWORD not in alert and "()" not in alert
+    assert ("must be set" in alert) == (broken in (no_file, no_password))
 
 
 async def test_the_password_can_come_from_a_file(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -277,13 +302,57 @@ async def test_a_stop_at_any_step_pays_once(
         for p in world.chain.executed if p["sender"] == address and p["function"] == "transfer")
 
 
+async def test_blocks_that_take_a_while(world: World) -> None:
+    await world.tip(7, "5")
+    world.chain.running = False
+    sending = asyncio.create_task(world.send(7))
+    while not sending.done():
+        await asyncio.sleep(0.05)
+        world.chain.block()
+    assert (await sending)[0] and world.alerts == []
+
+
+async def test_a_payment_that_the_network_refuses(world: World) -> None:
+    """The operator's account was emptied after the checks."""
+    address = await world.tip(7, "5")
+
+    async def empty(payload: dict) -> None:
+        world.chain.balances[world.operator] = Decimal(0)
+
+    world.chain.before = empty
+    with pytest.raises(AccountError, match="still being set up"):
+        await world.send(7)
+    [alert] = world.alerts
+    assert "refuses the payment" in alert and "too few chi" in alert
+    world.chain.before, world.chain.balances[world.operator] = None, Decimal(1000)
+    assert (await world.send(7))[0]
+    assert world.chain.paid(address) == FEE and len(world.payments()) == 1
+
+
+async def test_a_registration_that_the_network_refuses(world: World) -> None:
+    """The fee rose after the bot read it."""
+    address = await world.tip(7, "50")
+
+    async def rise(payload: dict) -> None:
+        if payload["function"] == "create":
+            world.chain.policy = {**POLICY, "transition_chi": 5000}
+
+    world.chain.before = rise
+    with pytest.raises(AccountError, match="still being set up"):
+        await world.send(7)
+    [alert] = world.alerts
+    assert address in alert and "insufficient registry chi budget" in alert
+    assert (await world.send(7))[0]
+    assert world.chain.paid(address) == FEE
+
+
 async def test_a_waiting_payment_is_sent_again_and_not_replaced(world: World) -> None:
     address = await world.tip(7, "5")
     world.chain.running = False
     for _ in range(3):
         with pytest.raises(AccountError, match="still being set up"):
             await world.send(7)
-    assert len({p["nonce"] for p in world.chain.sent}) == 1
+    assert len({p["nonce"] for p in world.chain.sent}) == 1 and world.alerts == []
     # The node forgets what waits, for example at its restart.
     world.chain.pending.clear()
     world.chain.running = True
@@ -399,6 +468,15 @@ async def test_a_refusal_is_no_alarm_for_the_operator(world: World) -> None:
     assert not await plugin.notify(AccountError("Try again tomorrow."))
     send.assert_not_awaited()
     assert await plugin.notify(RuntimeError("x"))
+    send.side_effect = RuntimeError("Telegram is down")
+    assert not await plugin.notify("x")
+
+
+async def test_the_operator_hears_again_what_was_not_delivered(world: World) -> None:
+    world.accounts.notify = AsyncMock(side_effect=[False, True])
+    for _ in range(3):
+        await world.accounts.alert("reserve", "text")
+    assert world.accounts.notify.await_count == 2
 
 
 async def test_a_message_that_telegram_refuses_stops_nothing(world: World) -> None:
@@ -430,6 +508,25 @@ async def test_the_operator_sees_what_was_paid_for(world: World) -> None:
     text = await overview(world)
     assert "2 in total" in text and "2 of 20" in text and "16.384 XIAN" in text
     assert world.operator in text and "Reserve: 50 XIAN" in text
+
+
+async def test_the_operator_sees_what_is_under_way_and_what_is_old(
+    world: World, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await world.tip(1, "5")
+    await world.send(1)
+    monkeypatch.setattr(registration.time, "time", lambda now=time.time(): now + 86_401)
+    world.chain.running = False
+    await world.tip(2, "5")
+    with pytest.raises(AccountError):
+        await world.send(2)
+    text = await overview(world)
+    assert "1 in total, 8.192 XIAN" in text and "1 of 20" in text and "1 not confirmed" in text
+
+
+async def test_an_upgrade_of_all_users_does_not_stop_the_bot(world: World) -> None:
+    [handler] = world.accounts.add_handler.await_args.args
+    assert handler.block is False
 
 
 async def test_the_operator_sees_what_is_missing(world: World, monkeypatch: pytest.MonkeyPatch) -> None:

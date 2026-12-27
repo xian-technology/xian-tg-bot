@@ -4,6 +4,7 @@ It stands in for the node below the real SDK, so keys, signatures, hashes and am
 real ones. Its rules were read off a real strict node (see `tests/test_registration.py`).
 """
 
+import asyncio
 import json
 from collections.abc import Awaitable, Callable
 from decimal import Decimal
@@ -145,7 +146,7 @@ class Chain:
         if self.balances.get(sender, Decimal(0)) < Decimal(payload["chi_supplied"]) / RATE:
             return "Transaction sender has too few chi for this transaction"
         if payload["contract"] != "_accounts":
-            return None if sender in self.records else "Account authorization failed: hybrid account required"
+            return None if sender in self.records or self.policy is None else "Account authorization failed: hybrid account required"
         return self._invalid_transition(payload)
 
     def _invalid_transition(self, payload: dict) -> str | None:
@@ -191,8 +192,11 @@ class Chain:
         data = {"status": code, "result": None if code == 0 else "AssertionError('Not enough coins to send.')"}
         return {"result": {"hash": tx_hash, "height": "9", "tx": {}, "tx_result": {"code": code, "data": data}}}
 
-    async def wait_for_tx_async(self, node_url: str, tx_hash: str, **_: Any) -> dict:
-        data = await self.get_tx_async(node_url, tx_hash)
-        if "error" in data:
-            raise TxTimeoutError(f"Timed out waiting for transaction {tx_hash}")
+    async def wait_for_tx_async(self, node_url: str, tx_hash: str, *, timeout_seconds: float, **_: Any) -> dict:
+        clock = asyncio.get_running_loop().time
+        end = clock() + timeout_seconds
+        while "error" in (data := await self.get_tx_async(node_url, tx_hash)):
+            if clock() >= end:
+                raise TxTimeoutError(f"Timed out waiting for transaction {tx_hash}")
+            await asyncio.sleep(0.01)
         return data

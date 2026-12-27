@@ -139,14 +139,11 @@ async def test_a_node_that_does_not_answer_decides_nothing(world: World, old: st
     assert origins() == []
 
 
-@pytest.mark.parametrize("table", ["wallets", "accounts"])
-@pytest.mark.parametrize("used_before", [True, False])
+@pytest.mark.parametrize(("table", "used_before"), [("wallets", False), ("wallets", True), ("accounts", True)])
 async def test_a_changed_row_is_not_used(world: World, old: str, table: str, used_before: bool) -> None:
     """Whoever deposits must not get an address that the stored keys cannot move."""
     if used_before:
         await world.address(7)
-    elif table == "accounts":
-        pytest.skip("there is no such row yet")
     world.chain.legacy.add("ab" * 32)
     await world.accounts.exec_sql_global(f"UPDATE {table} SET address = ?", "ab" * 32)
     with pytest.raises(RuntimeError, match="does not match"):
@@ -158,7 +155,7 @@ async def test_the_operator_upgrades_everybody_before_the_window_closes(world: W
     others = [(await world.accounts.get_wallet(user)).public_key for user in (8, 9, 10)]
     world.chain.policy = OPEN
     world.chain.legacy.update(others[:2])  # the address of user 10 is not listed
-    world.chain.balances[others[0]] = Decimal(500)  # and the one of user 9 has nothing
+    world.chain.balances[others[0]] = FEE  # and the one of user 9 has nothing
     assert "/accounts upgrade" in await overview(world)
     text = await overview(world, "upgrade")
     assert "2 old addresses upgraded" in text and "1 not" in text

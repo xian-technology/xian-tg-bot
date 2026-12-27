@@ -66,7 +66,8 @@ class World:
         return await confirm_submission(client, await client.send(amount, FRIEND))
 
     def payments(self) -> list[dict]:
-        return [p for p in self.chain.executed if p["sender"] == self.operator and p["function"] == "transfer"]
+        return [p for p in self.chain.executed
+                if (p["sender"], p["contract"], p["function"]) == (self.operator, "currency", "transfer")]
 
 
 class Crash(BaseException):
