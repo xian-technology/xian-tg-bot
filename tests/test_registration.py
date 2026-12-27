@@ -348,12 +348,15 @@ async def test_two_payments_for_one_user_cannot_be_stored(world: World) -> None:
 
 
 async def test_a_failed_registration_is_not_repeated_with_the_users_money(world: World) -> None:
-    address = await world.tip(7, "50")
-    world.chain.nonces[address] = 0  # only a registration can use a nonce before the account exists
-    with pytest.raises(AccountError, match="operator"):
-        await world.send(7)
+    addresses = [await world.tip(user, "50") for user in (7, 8)]
+    for user, address in zip((7, 8), addresses, strict=True):
+        world.chain.nonces[address] = 0  # only a registration can use a nonce before the account exists
+        for _ in range(2):
+            with pytest.raises(AccountError, match="operator"):
+                await world.send(user)
     assert not [p for p in world.chain.sent if p["function"] == "create"]
-    assert any(address in alert for alert in world.alerts)
+    # One message for each of them.
+    assert [address in alert for address, alert in zip(addresses, world.alerts, strict=True)] == [True, True]
 
 
 async def test_a_fee_that_rose_after_the_payment_takes_no_second_one(world: World) -> None:

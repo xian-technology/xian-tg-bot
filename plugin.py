@@ -20,7 +20,7 @@ from telegram.constants import ChatAction, ChatID
 from telegram.ext import BaseHandler, CallbackContext, CallbackQueryHandler, Job
 from xian_py import NonceReservationError, XianAsync, XianClientConfig
 from xian_py.exception import TransportError
-from xian_py.hybrid import committed_policy_version, parse_policy_version
+from xian_py.hybrid import committed_policy_version
 from xian_py.models import TransactionSubmission
 from xian_py.nonce import NonceState
 from xian_py.wallet import Wallet
@@ -37,7 +37,7 @@ from account_keys import (
     is_registered,
 )
 from config import ConfigError, ConfigManager
-from custody import require_synced, user_wallet, verify_hybrid_wallet
+from custody import pinned_strict, require_synced, user_wallet, verify_hybrid_wallet
 from kv_store import KeyValueStore
 from logging_setup import error_context, update_context
 from transactions import confirm_submission
@@ -965,8 +965,7 @@ class TGBFPlugin:
 
     async def _strict_network(self, node: str | None, chain_id: str | None) -> XianAsync | None:
         """The client of a network that takes only new keys, None for one that takes old keys."""
-        pinned = os.getenv("XIAN_ACCOUNT_POLICY_VERSION") if node is None else None
-        must_be_strict = pinned is not None and parse_policy_version(pinned) == 2
+        must_be_strict = node is None and pinned_strict()
         if not (must_be_strict or node or self.cfg_global.get("xian", "node")):
             return None
         client = await self.get_xian(node, chain_id)
@@ -1051,38 +1050,44 @@ class TGBFPlugin:
         return StoredAccount(chain_id, user_id, *found["data"][0]) if found["data"] else None
 
     async def _get_account(self, user_id: int, client: XianAsync, old: tuple | None, db_name: str) -> AccountWallet:
-        """ The account of a user on a strict network. Only what was stored and
-        read back is returned, so nobody pays to an address without keys. """
+        """ The account of a user on a strict network """
 
         cipher = self.tgb.wallet_cipher
-        chain_id = client.chain_id
-        stored = await self._stored_account(user_id, chain_id, db_name)
-        if stored and await self._is_current(client, stored, old):
+        stored = await self._stored_account(user_id, client.chain_id, db_name)
+        if stored and (stored.origin == NEW or (client.chain_id, stored.address) in self.tgb.registered_accounts):
             return AccountWallet(stored, cipher)
 
-        # An old address goes on if the network lists it. Else its user gets a new one.
-        keep = stored is None and old is not None and await can_keep(client, old[1], None)
-        made = create_account(chain_id, user_id, cipher, old[1] if keep else None)
+        # An old address goes on if it has the keys of the bot already, or if the network
+        # lists it. Not if its user upgraded it elsewhere, or if the upgrade is closed.
+        old_address = self._old_address(user_id, old) if old else None
+        if stored and stored.address != old_address:
+            raise RuntimeError(f"Wallet of user {user_id} does not match its address")
+        wallet = AccountWallet(stored, cipher) if stored else None
+        keep = old_address is not None and await can_keep(client, old_address, wallet and wallet.public_record)
+        if wallet and keep:
+            return wallet
+        made = create_account(client.chain_id, user_id, cipher, old_address if keep else None)
+        return AccountWallet(await self._store_account(made, db_name), cipher)
+
+    def _old_address(self, user_id: int, row: tuple) -> str:
+        address = Wallet(self.tgb.wallet_cipher.decrypt(user_id, row[2])).public_key
+        if address != row[1]:
+            raise RuntimeError(f"Wallet of user {user_id} does not match its address")
+        return address
+
+    async def _store_account(self, made: StoredAccount, db_name: str) -> StoredAccount:
+        """ Return only what was stored and read back, so nobody pays to an address without keys """
+
         saved = await self.exec_sql_global(
             await self.get_resource_global("insert_account.sql"),
-            chain_id, user_id, made.origin, made.address, made.seed, db_name=db_name)
+            made.chain_id, made.user_id, made.origin, made.address, made.seed, db_name=db_name)
         if not saved["success"]:
             raise RuntimeError("Wallet creation failed")
-        stored = await self._stored_account(user_id, chain_id, db_name)
+        stored = await self._stored_account(made.user_id, made.chain_id, db_name)
         if stored is None or stored.origin != made.origin:
             raise RuntimeError("Wallet lookup failed after creation")
-        self.log.info(f'Address {stored.address} stored for user ID {user_id}')
-        return AccountWallet(stored, cipher)
-
-    async def _is_current(self, client: XianAsync, stored: StoredAccount, old: tuple | None) -> bool:
-        """ Whether the user goes on with this account. False for an old address
-        that was not upgraded in time, or that its user upgraded elsewhere. """
-
-        if stored.origin == NEW or (stored.chain_id, stored.address) in self.tgb.registered_accounts:
-            return True
-        if old is None or Wallet(self.tgb.wallet_cipher.decrypt(stored.user_id, old[2])).public_key != stored.address:
-            raise RuntimeError(f"Wallet of user {stored.user_id} does not match its address")
-        return await can_keep(client, stored.address, AccountWallet(stored, self.tgb.wallet_cipher).public_record)
+        self.log.info(f'Address {stored.address} stored for user ID {made.user_id}')
+        return stored
 
     async def get_xian(self, node: str = None, chain_id: str = None, wallet: Wallet = None) -> XianAsync:
         """ Return a Xian Network node instance """

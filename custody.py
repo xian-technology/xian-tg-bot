@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 
+from xian_py.hybrid import parse_policy_version
 from xian_py.signers import load_signing_wallet
 
 
@@ -21,6 +22,12 @@ def user_wallet(address: str, private_key: str | None, chain_id: str | None):
         expected_address=address,
         chain_id=chain_id,
     )
+
+
+def pinned_strict() -> bool:
+    """Whether the operator confirmed that the bot's network takes only new keys."""
+    version = os.environ.get("XIAN_ACCOUNT_POLICY_VERSION")
+    return version is not None and parse_policy_version(version) == 2
 
 
 async def require_synced(client, chain_id):

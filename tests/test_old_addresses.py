@@ -139,9 +139,16 @@ async def test_a_node_that_does_not_answer_decides_nothing(world: World, old: st
     assert origins() == []
 
 
-async def test_a_changed_row_is_not_used(world: World, old: str) -> None:
-    await world.address(7)
-    await world.accounts.exec_sql_global("UPDATE accounts SET address = ?", "ab" * 32)
+@pytest.mark.parametrize("table", ["wallets", "accounts"])
+@pytest.mark.parametrize("used_before", [True, False])
+async def test_a_changed_row_is_not_used(world: World, old: str, table: str, used_before: bool) -> None:
+    """Whoever deposits must not get an address that the stored keys cannot move."""
+    if used_before:
+        await world.address(7)
+    elif table == "accounts":
+        pytest.skip("there is no such row yet")
+    world.chain.legacy.add("ab" * 32)
+    await world.accounts.exec_sql_global(f"UPDATE {table} SET address = ?", "ab" * 32)
     with pytest.raises(RuntimeError, match="does not match"):
         await world.address(7)
 

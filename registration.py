@@ -296,7 +296,7 @@ class Registration:
         status = payment_status(receipt, next_nonce, balance, payment)
         if status == "sent":
             if refusal:
-                await self.bot.alert("payment", f"The network refuses the payment {payment.tx_hash}: {refusal}")
+                await self.bot.alert(f"payment {payment.id}", f"The network refuses the payment {payment.tx_hash}: {refusal}")
             raise AccountError(PENDING)
         await self.bot.sql("update_payment.sql", status, payment.id)
         return status
@@ -331,14 +331,16 @@ class Registration:
         nonce = await tr.get_nonce_async(self.client.node_url, self.address, session=self.client.session)
         if nonce and not await is_registered(self.client):
             # Only a registration can use a nonce here. It took its fee and failed.
-            await self.bot.alert("registration", f"The registration of {self.address} failed. Look it up before anybody pays again.")
+            await self.bot.alert(
+                f"registration {self.address}",
+                f"The registration of {self.address} failed. Look it up before anybody pays again.")
             raise AccountError(f"Your account could not be opened. The operator of this bot was told. {STAY}")
         await self._tell()
         old_key = await self.bot.old_key(self.account) if self.upgrade else None
         refusal = await self._broadcast(sign_registration(self.bot.master(self.account), nonce, self.chi, old_key))
         if not await self._wait_until_registered(0 if refusal else WAIT_SECONDS):
             if refusal:
-                await self.bot.alert("registration", f"The network refuses to register {self.address}: {refusal}")
+                await self.bot.alert(f"registration {self.address}", f"The network refuses to register {self.address}: {refusal}")
             raise AccountError(PENDING)
 
     async def _wait_until_registered(self, seconds: float) -> bool:
