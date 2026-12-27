@@ -10,31 +10,19 @@ class Api(TGBFPlugin):
 
     async def address(self, telegram_id: str):
         try:
-            int(telegram_id)
+            user_id = int(telegram_id)
         except ValueError:
-            response = {
-                'error': 'Invalid Telegram ID',
-                'success': False,
-                'public_key': ''
-            }
-            return JSONResponse(content=response)
+            return self.answer(error='Invalid Telegram ID')
 
         sql = await self.get_resource('select_address.sql')
-        data = await self.exec_sql_global(sql, int(telegram_id))
+        rows = await self.exec_sql_global(sql, user_id)
 
-        address = data['data']
+        # Without success, data is the text of the error and not a list of rows
+        if not rows['success']:
+            return self.answer(error='Lookup failed')
+        if not rows['data']:
+            return self.answer(error='Unknown Telegram ID')
+        return self.answer(address=rows['data'][0][0])
 
-        if address:
-            response = {
-                'error': '',
-                'success': True,
-                'public_key': address[0][0]
-            }
-        else:
-            response = {
-                'error': 'Unknown Telegram ID',
-                'success': False,
-                'public_key': ''
-            }
-
-        return JSONResponse(content=response)
+    def answer(self, *, address: str = '', error: str = ''):
+        return JSONResponse(content={'error': error, 'success': not error, 'public_key': address})

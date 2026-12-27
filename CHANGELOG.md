@@ -42,6 +42,10 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-tg-bot/
   refuses the start message.
 - Uploading a broken plugin was reported as success. The answer now names the
   error.
+- After a broken upload the corrected file was ignored, because its plugin was
+  no longer loaded.
+- `/address/{telegram_id}` answers a failed lookup with an error. It returned
+  the first letter of the database's message as the address, marked as success.
 - Buy alerts watch the current DEX, `con_dex`. They also come back after the
   node was away for more than half a minute, which ended them until a restart.
 - Feedback that contains `<` reaches the administrator.
