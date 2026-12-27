@@ -1,5 +1,6 @@
 import json
 from base64 import b64encode
+from collections.abc import Iterator
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
@@ -98,7 +99,7 @@ async def test_buy_alerts_come_back_after_a_long_outage_of_the_node(monkeypatch:
             return self.messages.pop(0)
 
     outage = [OSError("connection refused")] * 9
-    connections = iter([*outage, Connection("swap"), Stop()])
+    connections: Iterator[Any] = iter([*outage, Connection("swap"), Stop()])
 
     def connect(uri: str) -> Connection:
         assert uri == "wss://node.example/websocket"

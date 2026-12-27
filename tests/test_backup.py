@@ -7,6 +7,7 @@ import sqlite3
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -45,7 +46,7 @@ async def test_a_backup_made_during_a_write_opens_again(database: Path, tmp_path
     asyncio.get_running_loop().call_later(0.3, writer.commit)
     archive = io.BytesIO()
 
-    async def keep(**kwargs: object) -> None:
+    async def keep(**kwargs: Any) -> None:
         archive.write(kwargs["document"].read())
         assert "Not included" not in kwargs["caption"]
 
@@ -74,7 +75,7 @@ async def test_a_file_that_cannot_be_read_is_named(database: Path, tmp_path: Pat
 
     await backup(send)
 
-    assert "gone.json" in send.await_args.kwargs["caption"]
+    assert "gone.json" in send.await_args_list[0].kwargs["caption"]
 
 
 async def test_a_backup_of_one_plugin_holds_only_its_files(database: Path, tmp_path: Path) -> None:
@@ -83,7 +84,7 @@ async def test_a_backup_of_one_plugin_holds_only_its_files(database: Path, tmp_p
         (tmp_path / "plg" / name / f"{name}.py").write_text("")
     names: list[str] = []
 
-    async def keep(**kwargs: object) -> None:
+    async def keep(**kwargs: Any) -> None:
         with zipfile.ZipFile(io.BytesIO(kwargs["document"].read())) as zf:
             names.extend(zf.namelist())
 
