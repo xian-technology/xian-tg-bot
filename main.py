@@ -9,7 +9,7 @@ import aiohttp
 from dotenv import load_dotenv
 from loguru import logger
 from telegram.constants import ParseMode
-from telegram.error import InvalidToken
+from telegram.error import InvalidToken, TelegramError
 from telegram.ext import Application, Defaults
 from xian_py.config import TransportConfig
 from xian_py.nonce import NonceState
@@ -190,6 +190,9 @@ class TelegramBot:
                 logger.error('Invalid Telegram bot token')
                 await self.shutdown()
                 return
+            except TelegramError as e:
+                # E.g. the administrator has never written to the bot
+                logger.bind(**error_context(e), handler='run').warning('Start message not delivered')
 
             try:
                 async with self.bot:

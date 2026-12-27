@@ -38,3 +38,5 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-tg-bot/
   own link in messages of the bot.
 - About one start in forty left some command without an answer until the next
   restart, because its plugin shared a place with one that reads all messages.
+- The bot starts even if the administrator has never written to it or Telegram
+  refuses the start message.

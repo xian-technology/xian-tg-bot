@@ -4,9 +4,12 @@ import json
 import multiprocessing
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from loguru import logger
+from telegram.error import Forbidden, TimedOut
+from telegram.ext import Application, ExtBot, Updater
 
 import constants as con
 import main
@@ -164,3 +167,25 @@ def test_a_setting_is_saved_when_the_temporary_folder_is_elsewhere(tmp_path: Pat
 def test_the_shipped_settings_name_no_administrator() -> None:
     shipped = json.loads((Path(__file__).parents[1] / "cfg/global.json").read_text())
     assert shipped["admin_tg_id"] is None
+
+
+@pytest.mark.parametrize("error", [Forbidden("bot can't initiate conversation with a user"), TimedOut()])
+async def test_the_bot_runs_although_the_start_message_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("XIAN_BOT_WALLET_KEY", "11" * 32)
+    (tmp_path / "cfg").mkdir()
+    (tmp_path / "plg").mkdir()
+    (tmp_path / "cfg/global.json").write_text(json.dumps(SETTINGS))
+    monkeypatch.setattr(ExtBot, "send_message", AsyncMock(side_effect=error))
+    for method in ("initialize", "start", "stop", "shutdown"):
+        monkeypatch.setattr(Application, method, AsyncMock())
+    polling, serving = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(Updater, "start_polling", polling)
+    monkeypatch.setattr("uvicorn.Server.serve", serving)
+
+    await main.TelegramBot().run(ConfigManager(tmp_path / "cfg/global.json"), TOKEN)
+
+    polling.assert_awaited_once()
+    serving.assert_awaited_once()
