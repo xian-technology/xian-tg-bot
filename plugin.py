@@ -1057,17 +1057,20 @@ class TGBFPlugin:
         if stored and (stored.origin == NEW or (client.chain_id, stored.address) in self.tgb.registered_accounts):
             return AccountWallet(stored, cipher)
 
-        # An old address goes on if it has the keys of the bot already, or if the network
-        # lists it. Not if its user upgraded it elsewhere, or if the upgrade is closed.
-        old_address = self._old_address(user_id, old) if old else None
-        if stored and stored.address != old_address:
+        old_address = await self._kept_address(client, user_id, stored, old)
+        if stored is None or old_address is None:
+            stored = await self._store_account(create_account(client.chain_id, user_id, cipher, old_address), db_name)
+        return AccountWallet(stored, cipher)
+
+    async def _kept_address(self, client: XianAsync, user_id: int, stored: StoredAccount | None, old: tuple | None) -> str | None:
+        """ The old address of a user if it goes on: it has the keys of the bot already, or the network lists
+        it. None if there is none, if its user upgraded it elsewhere, or if the upgrade is closed. """
+
+        address = self._old_address(user_id, old) if old else None
+        if stored and stored.address != address:
             raise RuntimeError(f"Wallet of user {user_id} does not match its address")
-        wallet = AccountWallet(stored, cipher) if stored else None
-        keep = old_address is not None and await can_keep(client, old_address, wallet and wallet.public_record)
-        if wallet and keep:
-            return wallet
-        made = create_account(client.chain_id, user_id, cipher, old_address if keep else None)
-        return AccountWallet(await self._store_account(made, db_name), cipher)
+        record = AccountWallet(stored, self.tgb.wallet_cipher).public_record if stored else None
+        return address if address and await can_keep(client, address, record) else None
 
     def _old_address(self, user_id: int, row: tuple) -> str:
         address = Wallet(self.tgb.wallet_cipher.decrypt(user_id, row[2])).public_key

@@ -513,15 +513,16 @@ async def test_the_operator_sees_what_was_paid_for(world: World) -> None:
 async def test_the_operator_sees_what_is_under_way_and_what_is_old(
     world: World, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    await world.tip(1, "5")
-    await world.send(1)
+    for user in (1, 3):
+        await world.tip(user, "5")
+        await world.send(user)
     monkeypatch.setattr(registration.time, "time", lambda now=time.time(): now + 86_401)
     world.chain.running = False
     await world.tip(2, "5")
     with pytest.raises(AccountError):
         await world.send(2)
     text = await overview(world)
-    assert "1 in total, 8.192 XIAN" in text and "1 of 20" in text and "1 not confirmed" in text
+    assert "2 in total, 16.384 XIAN" in text and "1 of 20" in text and "1 not confirmed" in text
 
 
 async def test_an_upgrade_of_all_users_does_not_stop_the_bot(world: World) -> None:
