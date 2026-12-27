@@ -8,7 +8,8 @@ Keys and custody, transactions, logs and updates of a running bot. The
 - `XIAN_BOT_WALLET_KEY` (required): 32 random bytes as 64 hex characters, e.g.
   `python3 -c "import secrets; print(secrets.token_hex(32))"`. Users' wallet
   private keys are stored in `dat/global.db` encrypted with
-  XChaCha20-Poly1305 under this key, bound to the Telegram user id. The bot
+  XChaCha20-Poly1305 under this key, bound to the Telegram user id, and so are
+  the master seeds of their accounts. The bot
   refuses to start unless the key opens every stored wallet. Losing this key
   makes every stored wallet unrecoverable, so back it up separately from the
   database.
@@ -20,17 +21,98 @@ Keys and custody, transactions, logs and updates of a running bot. The
   faucet wallet. Without it, claims are refused. The faucet's `chain_id` is
   discovered from `testnet_node` unless set in `plg/testnet/cfg/testnet.json`.
 
-`/backup` archives contain only encrypted wallets: `.env`, dotfiles and any
-configured `*_FILE` secret are excluded.
+`/backup` archives contain only encrypted wallets: `.env`, dotfiles, any
+configured `*_FILE` secret and your own account backups are excluded.
 
 Older revisions committed a faucet private key in `plg/testnet/cfg/testnet.json`.
 Treat that key as public: move any funds to a newly generated faucet key.
 
-## Hybrid Accounts
+## Accounts on a Strict Network
 
-Set `XIAN_BOT_ACTIVE_BACKUP_DIR` and `XIAN_BOT_BACKUP_PASSWORD` to require encrypted hybrid active credentials for existing custody rows. Each file is named with its recorded lowercase address and the `.json` suffix. Register each address before selecting this mode. When loading a hybrid wallet for deposits, tips or signing, the bot requires a synced node on the backup chain and a committed account record matching the active backup. Refresh the backup after a key rotation. Missing files prevent signing and this mode disables automatic legacy wallet creation. The bot checks the configured node’s committed account policy before issuing a legacy address. On a strict network it requires an existing registered hybrid account, its custody row and its active backup. New users require operator provisioning. The faucet independently accepts `XIAN_BOT_FAUCET_ACTIVE_BACKUP_FILE` with `XIAN_BOT_FAUCET_BACKUP_PASSWORD`. Remove its legacy signing key when configuring a hybrid credential.
+A strict network takes only post-quantum accounts. An address there can receive
+at once, but it can send only after its keys are registered, which costs 4,096
+chi (8.192 XIAN). The bot does this for its users:
 
-For a historical credential without a wire-policy marker, set `XIAN_ACCOUNT_POLICY_VERSION` to the confirmed chain policy (`1` or `2`). A native credential generated for policy 2 carries its own marker. Keep the offline master and recovery material separate from the active signer.
+1. Whoever uses the bot or gets a tip has an address. The bot makes its keys
+   offline, so this costs nothing. The master seed is stored in the table
+   `accounts` of `dat/global.db`, encrypted like the wallets.
+2. The first command that spends registers the account. Your operator account
+   pays the fee, and then the command does what the user asked. The user waits
+   about three seconds, once.
+
+### Your Operator Account
+
+Use an account only for this purpose, for example one from
+[`xian-wallet`](https://github.com/xian-technology/xian-wallet-cli). Register it,
+fund it, and store its encrypted **active** backup outside the bot directory.
+Never put its master or recovery backup on the server. Then set:
+
+- `XIAN_BOT_OPERATOR_ACTIVE_BACKUP_FILE`: path of the encrypted active backup
+- `XIAN_BOT_OPERATOR_BACKUP_PASSWORD`, or a file in
+  `XIAN_BOT_OPERATOR_BACKUP_PASSWORD_FILE`: its password
+
+Without them the bot starts, and addresses can receive. Whoever wants to spend
+for the first time hears that you have to finish the setup, and you get a
+message. Each account costs you about 8.9 XIAN: the fee and your transfer.
+
+### Limits
+
+The settings are in `plg/accounts/cfg/accounts.json`:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `pay` | `true` | `false` pays for nobody; open accounts keep working |
+| `per_day` | `20` | accounts in any 24 hours, for all users together |
+| `reserve` | `50` | XIAN that stay in your operator account |
+| `min_balance` | `1` | XIAN a user must have before you pay |
+
+You pay at most once for a user, and only if the command would work. Nobody can
+take the money out, because an address without a registered account cannot send.
+If a limit is reached, users hear when to try again and keep their funds, and
+you get one message a day. `/accounts` shows you how many accounts you paid for
+and what is left.
+
+A payment is stored before it is sent. If the bot or the node stops in between,
+the next command of the user continues with the same transaction.
+
+### Old Addresses
+
+An old wallet row stays in the database. If the network lists its address for
+an upgrade, the bot keeps the address and registers new keys for it at the first
+spend. The address pays the fee from its own balance. Every other user with an
+old wallet gets a new address.
+
+The network closes this upgrade one day. After that nobody can move what is left
+at an old address, so send `/accounts upgrade` to the bot before. It upgrades the
+listed addresses of all users, also of those who no longer use the bot. You can
+repeat it at any time.
+
+### Backups
+
+A backup without a user's account cannot give access to that address, even with
+the wallet key. Run `/backup` often, and after restoring an older archive tell
+users to check `/address` before they deposit.
+
+Keys belong to one chain ID. If `testnet_node` is another strict network, its
+addresses can receive and claim there, but not send, because your operator account
+does not exist there.
+
+## Accounts You Prepared
+
+Set `XIAN_BOT_ACTIVE_BACKUP_DIR` and `XIAN_BOT_BACKUP_PASSWORD` if you registered
+accounts for users yourself. Each user needs a row in the table `wallets`, and an
+encrypted active backup named with the lowercase address and `.json`. The bot
+requires a synced node and an account record that matches the backup, so refresh
+the backup after a key rotation. If a file is missing, this user cannot use the
+wallet. Users without a row get an account from the bot on a strict network, and
+an error on any other.
+
+The faucet accepts `XIAN_BOT_FAUCET_ACTIVE_BACKUP_FILE` with
+`XIAN_BOT_FAUCET_BACKUP_PASSWORD`. Remove its old signing key then.
+
+For an old backup without a policy marker, set `XIAN_ACCOUNT_POLICY_VERSION` to
+the confirmed policy of the chain (`1` or `2`). With `2` the bot also refuses a
+node that says otherwise.
 
 ## Transactions and Charts
 
