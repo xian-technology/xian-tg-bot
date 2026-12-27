@@ -101,12 +101,20 @@ to plugin log messages or context fields.
 
 ## Updating
 
+Your settings are in files that an update can change, and Git refuses to update a
+file you edited. Save them first and put them back afterwards. `git status` shows
+the files you edited; add those that are missing here.
+
 ```bash
 pm2 stop tg-bot
+tar -cf ../tg-bot-settings.tar cfg/global.json plg/{buybot,manage}/cfg/*.json
+git checkout -- cfg/global.json plg/{buybot,manage}/cfg/*.json
 git pull origin main
+tar -xf ../tg-bot-settings.tar
 uv sync
 pm2 restart tg-bot
 ```
 
-Review release notes for configuration or schema changes, and run the test
+The restored files replace the new ones, so look at `git diff` for settings that
+the release changed. Review release notes for configuration or schema changes, and run the test
 suite before restarting.

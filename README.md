@@ -126,6 +126,11 @@ Each plugin may have its own settings in `plg/<plugin>/cfg/<plugin>.json`, with 
   contract in `name_registry` (`plg/send/cfg/send.json`, by default `con_nameservice`), pays
   the account behind the name at once and shows the name with the full account. If the name
   is free or the registry does not answer, nothing is paid.
+- **`buybot`** posts buys on the DEX. It starts without a chat: send `/buybot start` in
+  each group or topic that wants them.
+- **`manage`** keeps one topic for chosen users and deletes the messages of others there;
+  group admins may always write. Set `thread_id` and `allowed_user_list` in
+  `plg/manage/cfg/manage.json`. As long as one of them is `null`, it does nothing.
 - **`/lottery`** works with [`con_tg_lottery`](plg/lottery/res/con_tg_lottery.py), not with
   the library's `con_lottery`, whose commit and reveal steps it does not implement. Check
   the deployed source and `contract` in `plg/lottery/cfg/lottery.json` before you enable it.
@@ -143,9 +148,9 @@ tail -F log/bot.log
 pm2 save && pm2 startup     # start again after a reboot
 ```
 
-To update, stop the bot, run `git pull origin main` and `uv sync`, run the tests, and
-restart it with `pm2 restart tg-bot`. Read the release notes for changes to settings or
-the database first.
+To update, follow [Updating](docs/OPERATIONS.md#updating): your settings are in files that
+an update can change. Read the release notes for changes to settings or the database
+first.
 
 [docs/OPERATIONS.md](docs/OPERATIONS.md) covers keys, hybrid accounts, how transactions are
 confirmed, and logs and their retention.

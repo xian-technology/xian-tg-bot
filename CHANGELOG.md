@@ -14,6 +14,12 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-tg-bot/
 
 ### Changed
 
+- `buybot` and `manage` come without chats, topics and users. The files named those
+  of a real group. If your bot uses them, save both files before you update and put
+  them back afterwards, see [Updating](docs/OPERATIONS.md#updating). In a restored
+  `buybot.json`, `watched_contracts` must name `con_dex`.
+- `manage` does nothing until `thread_id` and `allowed_user_list` are set. Without
+  a topic it deleted every message outside topics.
 - `admin_tg_id` in `cfg/global.json` is empty, and the bot does not start until
   you set it. The file named a real account, which became administrator of every
   bot whose owner missed the line.

@@ -19,6 +19,13 @@ class Manage(TGBFPlugin):
         if update.message.chat.type == Chat.PRIVATE:
             return
 
+        thread_id = self.cfg.get('thread_id')
+        allowed_users = self.cfg.get('allowed_user_list')
+        # Outside a topic the thread of a message is None too, so without a topic
+        # in the settings this plugin would delete every message there.
+        if thread_id is None or allowed_users is None:
+            return
+
         usr = update.effective_user
         msg = update.effective_message
 
@@ -56,9 +63,9 @@ class Manage(TGBFPlugin):
 
         try:
             # Are we in the right topic?
-            if msg.message_thread_id == self.cfg.get('thread_id'):
+            if msg.message_thread_id == thread_id:
                 # Is user allowed to post?
-                if usr.id not in self.cfg.get('allowed_user_list'):
+                if usr.id not in allowed_users:
                     # Educate user
                     info_msg = await msg.reply_text(
                         f"{con.ERROR} You are not allowed to post in this thread!"
