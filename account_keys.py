@@ -18,6 +18,7 @@ from xian_py.transaction import PreparedTransaction, prepare_transaction
 from wallet_crypto import WalletCipher, WalletKeyError
 
 NEW = "new"  # the address follows from the keys
+UPGRADE = "upgrade"  # an old Ed25519 address that the network lists gets the keys
 
 
 class AccountError(RuntimeError):
@@ -36,7 +37,8 @@ class StoredAccount:
 
     def master(self, cipher: WalletCipher) -> dict[str, Any]:
         """The keys of this account. Never log, send or store the result."""
-        master = _master(self.chain_id, cipher.open_seed(self.user_id, self.seed))
+        sender = self.address if self.origin == UPGRADE else None
+        master = _master(self.chain_id, cipher.open_seed(self.user_id, self.seed), sender)
         if master["sender"] != self.address:
             raise WalletKeyError(f"Wallet of user {self.user_id} does not match its address")
         return master
@@ -50,14 +52,17 @@ class AccountWallet(HybridWallet):
         self.stored = stored
 
 
-def _master(chain_id: str, seed: str | None = None) -> dict[str, Any]:
-    return create_account_master(chain_id, seed=seed, policy_version=2)
+def _master(chain_id: str, seed: str | None = None, sender: str | None = None) -> dict[str, Any]:
+    return create_account_master(chain_id, sender, seed=seed, policy_version=2)
 
 
-def create_account(chain_id: str, user_id: int, cipher: WalletCipher) -> StoredAccount:
-    master = _master(chain_id)
+def create_account(
+    chain_id: str, user_id: int, cipher: WalletCipher, old_address: str | None = None,
+) -> StoredAccount:
+    """New keys for an old address that can upgrade, or for an address of their own."""
+    master = _master(chain_id, sender=old_address)
     return StoredAccount(
-        chain_id, user_id, NEW, master["sender"], cipher.seal_seed(user_id, master["master_seed"]),
+        chain_id, user_id, UPGRADE if old_address else NEW, master["sender"], cipher.seal_seed(user_id, master["master_seed"]),
     )
 
 
@@ -71,18 +76,20 @@ class _StoredDraft(AccountTransitionDraft):
         self.recovery = account_backup_from_master(master, "recovery")
 
 
-def sign_registration(master: Mapping[str, Any], nonce: int, chi: int) -> PreparedTransaction:
-    draft = _StoredDraft(master)
+def sign_registration(
+    master: Mapping[str, Any], nonce: int, chi: int, old_key: str | None = None,
+) -> PreparedTransaction:
+    """Register new keys, for an old address with its Ed25519 key."""
     payload = {
         "chain_id": master["chain_id"],
         "sender": master["sender"],
         "contract": "_accounts",
-        "function": "create",
+        "function": "enroll" if old_key else "create",
         "nonce": nonce,
         "chi_supplied": chi,
         "kwargs": {"record": master["record"]},
     }
-    return prepare_transaction(draft.sign(payload))
+    return prepare_transaction(_StoredDraft(master).sign(payload, old_key))
 
 
 async def is_registered(client: Any) -> bool:
@@ -93,3 +100,20 @@ async def is_registered(client: Any) -> bool:
     if record != client.wallet.public_record:
         raise RuntimeError("The network knows this address with other keys than the bot")
     return True
+
+
+async def upgrades_open(client: Any) -> bool:
+    policy = await client.get_state("_accounts", "policy")
+    return policy is not None and policy.get("enrollment_open") is True
+
+
+async def can_keep(client: Any, address: str, record: dict[str, Any] | None) -> bool:
+    """Whether an old address can go on: it has the keys of `record`, or can still get new ones.
+
+    A record appears once and the window closes once. So a node that is behind may say that an
+    address can upgrade when it no longer can, but never the opposite.
+    """
+    known = await client.get_state("_accounts", "records", address)
+    if known is not None:
+        return known == record
+    return await upgrades_open(client) and await client.get_state("_accounts", "legacy", address) is True

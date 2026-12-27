@@ -12,7 +12,7 @@ from xian_py.exception import TransportError
 from xian_py.signers import load_signing_wallet
 
 import constants as con
-from account_keys import AccountError
+from account_keys import AccountError, can_keep, upgrades_open
 from credentials import OPERATOR_PASSWORD, read_secret
 from custody import verify_hybrid_wallet
 from logging_setup import error_context
@@ -26,7 +26,7 @@ from registration import (
     SetupError,
     plain,
 )
-from transactions import trade_amount
+from transactions import error_text, trade_amount
 
 OPERATOR_FILE = "XIAN_BOT_OPERATOR_ACTIVE_BACKUP_FILE"
 
@@ -41,13 +41,13 @@ class Accounts(TGBFPlugin):
             await self.sql(resource)
         await self.add_handler(CommandHandler(self.handle, self.accounts_callback, block=False))
 
-    async def register(self, client: XianAsync, contract: str, function: str, kwargs: dict) -> None:
+    async def register(self, client: XianAsync, call: tuple[str, str, dict] | None) -> None:
         """Open the account of ``client.wallet``, which is about to make this call"""
         async with self._opening.setdefault(client.wallet.public_key, asyncio.Lock()):
             if (client.chain_id, client.wallet.public_key) in self.tgb.registered_accounts:
                 return  # by another command, meanwhile
             try:
-                await Registration(self, client, (contract, function, kwargs)).run()
+                await Registration(self, client, call).run()
             except LimitError as e:
                 await self.alert(e.kind, e.operator_text)
                 raise
@@ -71,6 +71,10 @@ class Accounts(TGBFPlugin):
 
     def master(self, account: Any) -> dict:
         return account.master(self.tgb.wallet_cipher)
+
+    async def old_key(self, account: Any) -> str:
+        [row] = await self.sql("select_old_key.sql", account.user_id)
+        return self.tgb.wallet_cipher.decrypt(account.user_id, row[0])
 
     async def tell(self, text: str) -> None:
         try:
@@ -117,6 +121,10 @@ class Accounts(TGBFPlugin):
         if not update.message:
             return
 
+        if context.args == ["upgrade"]:
+            await update.message.reply_text(await self._upgrade_all())
+            return
+
         rows = await self.sql("select_paid.sql")
         today = sum(created > time.time() - DAY for _, _, created in rows)
         paid = [Decimal(amount) for amount, status, _ in rows if status == "paid"]
@@ -131,18 +139,40 @@ class Accounts(TGBFPlugin):
         ]
         await update.message.reply_text("\n".join(lines))
 
+    async def _upgrade_all(self) -> str:
+        """Upgrade the old addresses of all users, also of those who never come back"""
+        network = await self.get_xian()
+        if not await upgrades_open(network):
+            return f"{con.INFO} This network has no upgrade for old addresses, or it is closed"
+        done = failed = 0
+        for user_id, address in await self.sql("select_old_addresses.sql"):
+            if not await can_keep(network, address, None):
+                continue  # not listed, or upgraded already
+            try:
+                await self.register(await self.get_xian(wallet=await self.get_wallet(user_id)), None)
+                done += 1
+            except Exception as e:
+                self.log.bind(**error_context(e), handler='upgrade_all').warning(f'No upgrade for user ID {user_id}')
+                failed += 1
+        return f"{done} old addresses upgraded, {failed} not"
+
     async def _operator_lines(self) -> list[str]:
         try:
-            limits = Limits.parse(self.settings)
-            operator = await self.operator(await self.get_xian())
-            balance = Decimal(trade_amount(await operator.get_balance()))
+            client = await self.get_xian()
+            lines = await self._balance_lines(client)
+            if await upgrades_open(client):
+                lines += ["", "Old addresses can be upgraded for now: <code>/accounts upgrade</code>"]
+            return lines
         except Exception as e:
             self.log.bind(**error_context(e), handler='accounts_callback').warning('Operator account unavailable')
-            return [f"{con.ERROR} {html.escape(str(e))}"]
-        if limits is None:
+            return [f"{con.ERROR} {html.escape(error_text(e))}"]
+
+    async def _balance_lines(self, client: XianAsync) -> list[str]:
+        if Limits.parse(self.settings) is None:
             return [f"{con.WARNING} Switched off with <code>pay</code>"]
+        operator = await self.operator(client)
         return [
             f"Operator account: <code>{operator.wallet.public_key}</code>",
-            f"Balance: {plain(balance)} XIAN",
-            f"Reserve: {plain(limits.reserve)} XIAN",
+            f"Balance: {trade_amount(await operator.get_balance())} XIAN",
+            f"Reserve: {self.cfg.get('reserve')} XIAN",
         ]

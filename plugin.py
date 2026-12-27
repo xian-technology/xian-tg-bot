@@ -28,9 +28,11 @@ from xian_py.wallet import Wallet
 import constants as c
 import utils as utl
 from account_keys import (
+    NEW,
     AccountError,
     AccountWallet,
     StoredAccount,
+    can_keep,
     create_account,
     is_registered,
 )
@@ -1005,7 +1007,7 @@ class TGBFPlugin:
 
         network = await self._strict_network(node, chain_id)
         if network is not None:
-            return await self._get_account(user_id, network.chain_id, db_name)
+            return await self._get_account(user_id, network, row, db_name)
         if backup_dir:
             raise RuntimeError("Provision a hybrid account and its active backup before use")
         return await self._get_old_wallet(user_id, row, db_name)
@@ -1048,24 +1050,39 @@ class TGBFPlugin:
             raise RuntimeError("Wallet lookup failed")
         return StoredAccount(chain_id, user_id, *found["data"][0]) if found["data"] else None
 
-    async def _get_account(self, user_id: int, chain_id: str, db_name: str) -> AccountWallet:
+    async def _get_account(self, user_id: int, client: XianAsync, old: tuple | None, db_name: str) -> AccountWallet:
         """ The account of a user on a strict network. Only what was stored and
         read back is returned, so nobody pays to an address without keys. """
 
         cipher = self.tgb.wallet_cipher
+        chain_id = client.chain_id
         stored = await self._stored_account(user_id, chain_id, db_name)
-        if stored is None:
-            made = create_account(chain_id, user_id, cipher)
-            saved = await self.exec_sql_global(
-                await self.get_resource_global("insert_account.sql"),
-                chain_id, user_id, made.origin, made.address, made.seed, db_name=db_name)
-            if not saved["success"]:
-                raise RuntimeError("Wallet creation failed")
-            stored = await self._stored_account(user_id, chain_id, db_name)
-            if stored is None:
-                raise RuntimeError("Wallet lookup failed after creation")
-            self.log.info(f'Address {stored.address} created for user ID {user_id}')
+        if stored and await self._is_current(client, stored, old):
+            return AccountWallet(stored, cipher)
+
+        # An old address goes on if the network lists it. Else its user gets a new one.
+        keep = stored is None and old is not None and await can_keep(client, old[1], None)
+        made = create_account(chain_id, user_id, cipher, old[1] if keep else None)
+        saved = await self.exec_sql_global(
+            await self.get_resource_global("insert_account.sql"),
+            chain_id, user_id, made.origin, made.address, made.seed, db_name=db_name)
+        if not saved["success"]:
+            raise RuntimeError("Wallet creation failed")
+        stored = await self._stored_account(user_id, chain_id, db_name)
+        if stored is None or stored.origin != made.origin:
+            raise RuntimeError("Wallet lookup failed after creation")
+        self.log.info(f'Address {stored.address} stored for user ID {user_id}')
         return AccountWallet(stored, cipher)
+
+    async def _is_current(self, client: XianAsync, stored: StoredAccount, old: tuple | None) -> bool:
+        """ Whether the user goes on with this account. False for an old address
+        that was not upgraded in time, or that its user upgraded elsewhere. """
+
+        if stored.origin == NEW or (stored.chain_id, stored.address) in self.tgb.registered_accounts:
+            return True
+        if old is None or Wallet(self.tgb.wallet_cipher.decrypt(stored.user_id, old[2])).public_key != stored.address:
+            raise RuntimeError(f"Wallet of user {stored.user_id} does not match its address")
+        return await can_keep(client, stored.address, AccountWallet(stored, self.tgb.wallet_cipher).public_record)
 
     async def get_xian(self, node: str = None, chain_id: str = None, wallet: Wallet = None) -> XianAsync:
         """ Return a Xian Network node instance """
@@ -1101,7 +1118,7 @@ class TGBFPlugin:
         accounts = self.get_plugin("accounts")
         if accounts is None:
             raise AccountError("The operator of this bot has switched off new accounts. Your funds stay at your address.")
-        await accounts.register(client, contract, function, kwargs)
+        await accounts.register(client, (contract, function, kwargs))
 
     async def confirm_tx(self, client: XianAsync, submission: TransactionSubmission,
                          callback: Callable | None = None) -> tuple[bool | None, Any]:

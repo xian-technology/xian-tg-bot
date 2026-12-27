@@ -16,6 +16,11 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-tg-bot/
   and keeps a reserve. The limits and an off switch are in the settings of the
   new plugin `accounts`, and `/accounts` shows the operator what was paid for.
   Without an operator account the bot starts and addresses can receive.
+- If the network lists a user's old address for the upgrade, the bot keeps the
+  address and gives it new keys at the first spend. The address pays the fee
+  itself. `/accounts upgrade` does this for all users, also for those who never
+  come back, before the network closes the upgrade. Needs an `xian-tech-py`
+  that reads `enrollment_open`.
 - `/lottery show` posts your running lotteries again. If their message was
   deleted, nobody could end them and the deposit stayed locked.
 - `TG_TOKEN_FILE` reads the bot token from a file, as documented.

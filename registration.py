@@ -27,6 +27,7 @@ from xian_py.exception import TransportError, TxNotFoundError, TxTimeoutError
 from xian_runtime_types.decimal import ContractingDecimal
 
 import constants as con
+from account_keys import UPGRADE as OLD_ADDRESS
 from account_keys import AccountError, is_registered, sign_registration
 from custody import require_synced
 from transactions import parse_amount, trade_amount
@@ -35,6 +36,10 @@ WAIT_SECONDS = 30.0
 POLL_SECONDS = 0.5
 DAY = 86_400
 WELCOME = f"{con.WAIT} One moment, the bot opens your account first. This happens only once."
+UPGRADE = (
+    f"{con.WAIT} One moment, the bot upgrades your old address first. "
+    "This happens only once and costs {} XIAN of your balance."
+)
 STAY = "Your funds stay at your address."
 PENDING = "Your account is still being set up. Nothing was sent. Try again in a minute."
 
@@ -165,16 +170,22 @@ class Bot(Protocol):
     async def operator(self, client: XianAsync) -> XianAsync: ...
     def settings(self, name: str) -> Any: ...
     def master(self, account: Any) -> Mapping[str, Any]: ...
+    async def old_key(self, account: Any) -> str: ...
 
 
 class Registration:
-    """Open the account of `client.wallet`, whose first call is `call`."""
+    """Open the account of `client.wallet`.
 
-    def __init__(self, bot: Bot, client: XianAsync, call: tuple[str, str, dict]):
+    `call` is what its user wants to send first. It is None if the operator upgrades an old
+    address, and then nobody is told.
+    """
+
+    def __init__(self, bot: Bot, client: XianAsync, call: tuple[str, str, dict] | None):
         self.bot, self.client, self.call = bot, client, call
         self.account = client.wallet.stored
         self.address = self.account.address
-        self.told = False
+        self.upgrade = self.account.origin == OLD_ADDRESS
+        self.told = call is None
 
     async def run(self) -> None:
         await require_synced(self.client, self.account.chain_id)
@@ -182,8 +193,11 @@ class Registration:
         self.chi: int = policy["transition_chi"]
         self.rate = await self.client.get_state("chi_cost", "S", "value")
         self.fee = xian(self.chi, self.rate)
-        if await self._last_payment() != "paid":
-            await self._check_call()
+        # An old address pays for its upgrade: genesis left it enough XIAN for that.
+        if self.upgrade:
+            await self._check_call(Decimal(0))
+        elif await self._last_payment() != "paid":
+            await self._check_call(self._limits().min_balance)
             if self.bot.paying.locked():
                 await self._tell()  # others are first, so this takes longer
             async with self.bot.paying:
@@ -193,7 +207,7 @@ class Registration:
     async def _tell(self) -> None:
         if not self.told:
             self.told = True
-            await self.bot.tell(WELCOME)
+            await self.bot.tell(UPGRADE.format(plain(self.fee)) if self.upgrade else WELCOME)
 
     async def _balance(self, client: XianAsync, address: str) -> Decimal:
         return Decimal(trade_amount(await client.get_balance(address)))
@@ -211,13 +225,14 @@ class Registration:
         await self._tell()
         return await self._settle(payment)
 
-    async def _check_call(self) -> None:
-        """The operator pays only for a user whose call will then work."""
-        limits = self._limits()
+    async def _check_call(self, minimum: Decimal) -> None:
+        """Nobody pays for an account whose first call would then fail."""
+        if self.call is None:
+            return
         balance = await self._balance(self.client, self.address)
-        if balance < limits.min_balance:
+        if balance < minimum:
             raise AccountError(
-                f"Your account needs at least {plain(limits.min_balance)} XIAN before it can be opened. "
+                f"Your account needs at least {plain(minimum)} XIAN before it can be opened. "
                 f"It has {plain(balance)} XIAN.")
         estimate = await self.client.estimate_chi(*self.call)
         if estimate["simulation"]["status"] != 0:
@@ -319,7 +334,8 @@ class Registration:
             await self.bot.alert("registration", f"The registration of {self.address} failed. Look it up before anybody pays again.")
             raise AccountError(f"Your account could not be opened. The operator of this bot was told. {STAY}")
         await self._tell()
-        refusal = await self._broadcast(sign_registration(self.bot.master(self.account), nonce, self.chi))
+        old_key = await self.bot.old_key(self.account) if self.upgrade else None
+        refusal = await self._broadcast(sign_registration(self.bot.master(self.account), nonce, self.chi, old_key))
         if not await self._wait_until_registered(0 if refusal else WAIT_SECONDS):
             if refusal:
                 await self.bot.alert("registration", f"The network refuses to register {self.address}: {refusal}")

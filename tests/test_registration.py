@@ -16,88 +16,14 @@ from unittest.mock import AsyncMock
 import pytest
 from xian_py.account_master import account_backup_from_master, create_account_master
 from xian_py.exception import TransportError
-from xian_py.hybrid import HybridWallet, encrypt_backup
+from xian_py.hybrid import encrypt_backup
 
 import registration
 from account_keys import AccountError
-from main import TelegramBot
-from plg.accounts.accounts import Accounts
 from plugin import TGBFPlugin, current_message
-from tests.fake_chain import CHAIN_ID, POLICY, Chain, number
+from tests.bot_world import FEE, FRIEND, PASSWORD, SETTINGS, Crash, World, crash_at, overview
+from tests.fake_chain import POLICY, number
 from transactions import confirm_submission
-
-FEE = Decimal("8.192")
-FRIEND = "ab" * 32
-PASSWORD = "operator test password"
-SETTINGS = {"pay": True, "per_day": 20, "reserve": 50, "min_balance": 1}
-
-
-class World:
-    """One bot, one strict network, and an operator with 1,000 XIAN."""
-
-    def __init__(self, bot: TelegramBot, chain: Chain, folder: Path) -> None:
-        self.bot, self.chain, self.folder = bot, chain, folder
-        self.settings = dict(SETTINGS)
-        self.replies: list[str] = []
-        self.alerts: list[str] = []
-        self.accounts: Accounts
-        self.operator = ""
-
-    async def start(self) -> None:
-        """The bot starts, again: everything it knew in memory is gone."""
-        self.bot.registered_accounts.clear()
-        self.bot.nonce_states.clear()
-        accounts = Accounts(self.bot)
-        accounts._cfg = SimpleNamespace(get=self.settings.get)
-        accounts.add_handler = AsyncMock()
-        accounts.get_dat_path = lambda plugin=None: self.folder / "plugin"
-
-        async def alert(message: Any) -> bool:
-            if isinstance(message, AccountError):
-                return False
-            self.alerts.append(str(message))
-            return True
-
-        accounts.notify = alert
-        self.accounts = self.bot.plugins["accounts"] = await accounts.__aenter__()
-
-    async def address(self, user: int) -> str:
-        return (await self.accounts.get_wallet(user)).public_key
-
-    async def tip(self, user: int, amount: str) -> str:
-        """Somebody sends XIAN to this user."""
-        address = await self.address(user)
-        self.chain.balances[address] = self.chain.balances.get(address, Decimal(0)) + Decimal(amount)
-        return address
-
-    async def send(self, user: int, amount: str = "1") -> tuple[bool | None, Any]:
-        """What /send does: a wallet, a client, a transfer, its confirmation."""
-        reply = AsyncMock(side_effect=lambda text: self.replies.append(text))
-        current_message.set(SimpleNamespace(reply_text=reply))
-        client = await self.accounts.get_xian(wallet=await self.accounts.get_wallet(user))
-        return await confirm_submission(client, await client.send(amount, FRIEND))
-
-    def payments(self) -> list[dict]:
-        return [p for p in self.chain.executed if p["sender"] == self.operator and p["function"] == "transfer"]
-
-
-@pytest.fixture
-async def world(
-    bot: TelegramBot, chain: Chain, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> World:
-    world = World(bot, chain, tmp_path)
-    operator = HybridWallet(account_backup_from_master(create_account_master(CHAIN_ID, policy_version=2), "active"))
-    world.operator = operator.public_key
-    (tmp_path / "operator.json").write_text(operator.export_active_backup(PASSWORD))
-    monkeypatch.setenv("XIAN_BOT_OPERATOR_ACTIVE_BACKUP_FILE", str(tmp_path / "operator.json"))
-    monkeypatch.setenv("XIAN_BOT_OPERATOR_BACKUP_PASSWORD", PASSWORD)
-    monkeypatch.setattr(registration, "WAIT_SECONDS", 0.2)
-    monkeypatch.setattr(registration, "POLL_SECONDS", 0.01)
-    chain.records[world.operator] = operator.public_record
-    chain.balances[world.operator] = Decimal(1000)
-    await world.start()
-    return world
-
 
 # --- the way it should go ----------------------------------------------------------
 
@@ -315,19 +241,6 @@ async def test_the_password_can_come_from_a_file(world: World, monkeypatch: pyte
 
 # --- it stops in between -------------------------------------------------------------
 
-class Crash(BaseException):
-    pass
-
-
-def crash_at(world: World, function: str, moment: str, error: BaseException) -> None:
-    async def stop(payload: dict) -> None:
-        if payload["function"] == function and (function == "create" or payload["sender"] == world.operator):
-            setattr(world.chain, moment, None)
-            raise error
-
-    setattr(world.chain, moment, stop)
-
-
 @pytest.mark.parametrize("error", [Crash(), TransportError("Server disconnected")])
 @pytest.mark.parametrize("running", [True, False])
 @pytest.mark.parametrize(("function", "moment"), [
@@ -506,16 +419,6 @@ async def test_every_command_remembers_its_message() -> None:
 
 
 # --- /accounts -----------------------------------------------------------------------
-
-async def overview(world: World) -> str:
-    import inspect
-
-    reply = AsyncMock()
-    update = SimpleNamespace(message=SimpleNamespace(reply_text=reply))
-    await inspect.unwrap(Accounts.accounts_callback)(world.accounts, update, SimpleNamespace(args=[]))
-    [call] = reply.await_args_list
-    return call.args[0]
-
 
 async def test_the_operator_sees_what_was_paid_for(world: World) -> None:
     for user in (1, 2):
