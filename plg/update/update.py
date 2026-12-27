@@ -85,11 +85,11 @@ class Update(TGBFPlugin):
                 the_path = Path(con.DIR_PLG / plugin_name / name)
                 await file.download_to_drive(the_path)
 
-            await self.tgb.enable_plugin(plugin_name)
+            enabled, result = await self.tgb.enable_plugin(plugin_name)
 
             shutil.rmtree(con.DIR_TMP, ignore_errors=True)
 
-            await update.message.reply_text(f"{con.DONE} Plugin successfully loaded")
+            await update.message.reply_text(f"{con.DONE if enabled else con.ERROR} {html.escape(result, quote=False)}")
         except Exception as e:
             self.log.bind(**error_context(e), handler='update_callback').error('Update callback failed')
             await update.message.reply_text(f"{con.ERROR} {html.escape(str(e))}")

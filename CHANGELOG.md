@@ -40,3 +40,5 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-tg-bot/
   restart, because its plugin shared a place with one that reads all messages.
 - The bot starts even if the administrator has never written to it or Telegram
   refuses the start message.
+- Uploading a broken plugin was reported as success. The answer now names the
+  error.
