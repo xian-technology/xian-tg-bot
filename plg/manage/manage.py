@@ -28,56 +28,38 @@ class Manage(TGBFPlugin):
 
         usr = update.effective_user
         msg = update.effective_message
-
-        if not usr:
+        if not usr or msg.message_thread_id != thread_id or usr.id in allowed_users:
             return
-
-        chat_id = update.effective_chat.id
-        user_id = update.effective_user.id
-
-        try:
-            # If admin posts a message, then we can ignore it
-            chat_member = await context.bot.get_chat_member(chat_id, user_id)
-            if chat_member.status in ['administrator', 'creator']:
-                return
-
-        except ChatMigrated as e:
-            # Handle group migration to supergroup
-            new_chat_id = e.new_chat_id
-            self.log.bind(**error_context(e), handler='manage_callback', chat_id=chat_id).info('Manage callback failed')
-
-            # Use the new chat ID for the API call
-            try:
-                chat_member = await context.bot.get_chat_member(new_chat_id, user_id)
-                if chat_member.status in ['administrator', 'creator']:
-                    return
-            except Exception as inner_e:
-                self.log.bind(**error_context(inner_e), handler='manage_callback').error('Manage callback failed')
-                await self.notify(inner_e)
-                return
-
-        except Exception as e:
-            self.log.bind(**error_context(e), handler='manage_callback').error('Manage callback failed')
-            await self.notify(e)
+        if await self._may_always_post(context, update.effective_chat.id, usr.id):
             return
 
         try:
-            # Are we in the right topic?
-            if msg.message_thread_id == thread_id:
-                # Is user allowed to post?
-                if usr.id not in allowed_users:
-                    # Educate user
-                    info_msg = await msg.reply_text(
-                        f"{con.ERROR} You are not allowed to post in this thread!"
-                    )
+            # Educate user
+            info_msg = await msg.reply_text(
+                f"{con.ERROR} You are not allowed to post in this thread!"
+            )
 
-                    # Remove user message
-                    await msg.delete()
+            # Remove user message
+            await msg.delete()
 
-                    # Remove bot message
-                    remove_after = self.cfg.get('remove_after_secs')
-                    await self.remove_msg_after(info_msg, after_secs=remove_after)
+            # Remove bot message
+            remove_after = self.cfg.get('remove_after_secs')
+            await self.remove_msg_after(info_msg, after_secs=remove_after)
         except Exception as e:
             incident = error_context(e, update)
             self.log.bind(**incident).error("Message deletion failed")
             await self.notify(f"Message deletion failed; incident_id={incident['incident_id']}")
+
+    async def _may_always_post(self, context: CallbackContext, chat_id: int, user_id: int) -> bool:
+        """Whether the user is an admin of the group, or nobody can say"""
+        try:
+            try:
+                member = await context.bot.get_chat_member(chat_id, user_id)
+            except ChatMigrated as e:
+                # The group became a supergroup
+                member = await context.bot.get_chat_member(e.new_chat_id, user_id)
+        except Exception as e:
+            self.log.bind(**error_context(e), handler='manage_callback').error('Manage callback failed')
+            await self.notify(e)
+            return True
+        return member.status in ['administrator', 'creator']
