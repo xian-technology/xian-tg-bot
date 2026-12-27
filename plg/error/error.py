@@ -1,5 +1,6 @@
 import html
 
+from telegram import Update
 from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
 
@@ -22,3 +23,9 @@ class Error(TGBFPlugin):
         await context.bot.send_message(
             chat_id=self.cfg_global.get('admin_tg_id'), text=message, parse_mode=ParseMode.HTML
         )
+
+        # Many plugins read all messages, but only a command or a button expects an answer
+        if isinstance(update, Update) and update.effective_message:
+            if update.callback_query or (update.effective_message.text or '').startswith('/'):
+                await update.effective_message.reply_text(
+                    f"{con.ERROR} Something went wrong. Please check the result before you try again.")

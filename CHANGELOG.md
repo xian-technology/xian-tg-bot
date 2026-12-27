@@ -50,6 +50,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-tg-bot/
   it. It names files it could not read, and an archive
   that Telegram refuses, for example for its size, stays on the disk as the
   message says.
+- A command gets an answer if the node cannot be reached. Most commands that
+  need a wallet stayed silent then.
 - Buy alerts watch the current DEX, `con_dex`. They also come back after the
   node was away for more than half a minute, which ended them until a restart.
 - Feedback that contains `<` reaches the administrator.
