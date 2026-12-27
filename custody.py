@@ -23,11 +23,15 @@ def user_wallet(address: str, private_key: str | None, chain_id: str | None):
     )
 
 
+async def require_synced(client, chain_id):
+    status = await client.get_node_status()
+    if status.network != chain_id or status.catching_up is not False:
+        raise RuntimeError(f"This needs a synced node of the network {chain_id}")
+
+
 async def verify_hybrid_wallet(client, wallet):
     """Require the current spending authority before returning a custody address."""
-    status = await client.get_node_status()
-    if status.network != wallet.chain_id or status.catching_up is not False:
-        raise RuntimeError("Hybrid custody requires a synced node on the backup chain")
+    await require_synced(client, wallet.chain_id)
     policy = await client.get_state("_accounts", "policy")
     record = await client.get_state("_accounts", "records", wallet.public_key)
     if record is None:

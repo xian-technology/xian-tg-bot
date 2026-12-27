@@ -1,0 +1,193 @@
+"""A strict network in memory: committed state, nonces, a mempool and receipts.
+
+It stands in for the node below the real SDK, so keys, signatures, hashes and amounts are the
+real ones. Its rules were read off a real strict node (see `tests/test_registration.py`).
+"""
+
+import json
+from collections.abc import Awaitable, Callable
+from decimal import Decimal
+from typing import Any
+
+import pytest
+from xian_accounts.hybrid import AccountRecord, account_address
+from xian_py import transaction as tr
+from xian_py.exception import TransportError, TxTimeoutError
+from xian_runtime_types.encoding import encode_wire
+
+CHAIN_ID = "xian-test-1"
+NODE = "http://node"
+RATE = 500
+POLICY = {"version": 2, "transition_chi": 4096}
+
+
+def number(value: Any) -> Decimal:
+    return Decimal(value["__fixed__"] if isinstance(value, dict) else str(value))
+
+
+class Chain:
+    def __init__(self, policy: dict | None = POLICY) -> None:
+        self.policy = policy
+        self.network = CHAIN_ID
+        self.synced = True
+        self.down = False
+        self.running = True  # makes a block for every transaction it takes
+        self.balances: dict[str, Decimal] = {}
+        self.records: dict[str, dict] = {}
+        self.legacy: set[str] = set()
+        self.nonces: dict[str, int] = {}
+        self.receipts: dict[str, bool] = {}
+        self.pending: list[tr.PreparedTransaction] = []
+        self.sent: list[dict] = []  # payloads of everything a client broadcast, repeats too
+        self.executed: list[dict] = []
+        self.before: Callable[[dict], Awaitable[None]] | None = None  # runs before a broadcast arrives
+        self.after: Callable[[dict], Awaitable[None]] | None = None  # runs before its answer leaves
+        self.hide_receipts = False
+
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> Chain:
+        for name in ("abci_query_async", "simulate_tx_async", "broadcast_tx_wait_async",
+                     "get_tx_async", "wait_for_tx_async", "request_json_async"):
+            monkeypatch.setattr(tr, name, getattr(self, name))
+        return self
+
+    def paid(self, address: str) -> Decimal:
+        """What this address was sent in transfers that ran."""
+        return sum((number(p["kwargs"]["amount"]) for p in self.executed
+                    if p["function"] == "transfer" and p["kwargs"]["to"] == address), Decimal(0))
+
+    # --- what a node answers ----------------------------------------------------
+
+    def _up(self) -> None:
+        if self.down:
+            raise TransportError("Cannot connect to host 10.0.0.1:26657")
+
+    async def request_json_async(self, method: str, url: str, **_: Any) -> dict:
+        self._up()
+        assert (method, url) == ("GET", f"{NODE}/status")
+        return {"result": {"node_info": {"network": self.network},
+                           "sync_info": {"catching_up": not self.synced, "latest_block_height": "9"}}}
+
+    def _state(self, key: str) -> Any:
+        name, _, rest = key.partition(":")
+        return {
+            "_accounts.policy": self.policy,
+            "_accounts.records": self.records.get(rest),
+            "_accounts.legacy": True if rest in self.legacy else None,
+            "currency.balances": self.balances.get(rest),
+            "chi_cost.S": RATE,
+        }.get(name)
+
+    async def abci_query_async(self, node_url: str, path: str, **_: Any) -> dict:
+        self._up()
+        if path.startswith("/get_next_nonce/"):
+            return self._answer(self.nonces.get(path.rpartition("/")[2], -1) + 1)
+        return self._answer(self._state(path.removeprefix("/get/")))
+
+    @staticmethod
+    def _answer(value: Any) -> dict:
+        if value is None:
+            return {"result": {"response": {"code": 0, "value": "AA==", "info": None}}}
+        if isinstance(value, dict):
+            text, kind = encode_wire(value), "dict"
+        else:
+            text = str(value)
+            kind = {bool: "bool", int: "int", Decimal: "decimal"}[type(value)]
+        encoded = tr.b64encode(text.encode()).decode()
+        return {"result": {"response": {"code": 0, "value": encoded, "info": kind}}}
+
+    async def simulate_tx_async(self, node_url: str, payload: dict, **_: Any) -> dict:
+        self._up()
+        chi, sender = 324, payload["sender"]
+        if payload["function"] == "transfer":
+            free = self.balances.get(sender, Decimal(0)) - Decimal(chi) / RATE
+            if number(payload["kwargs"]["amount"]) > free:
+                return {"status": 1, "result": "AssertionError('Not enough coins to send.')", "chi_used": chi, "state": []}
+        return {"status": 0, "result": None, "chi_used": chi, "state": []}
+
+    async def broadcast_tx_wait_async(self, node_url: str, tx: Any, **_: Any) -> dict:
+        self._up()
+        prepared = tr.prepare_transaction(tx)
+        payload = json.loads(prepared.json_bytes)["payload"]
+        self.sent.append(payload)
+        if self.before:
+            await self.before(payload)
+        refusal = self._refusal(prepared, payload)
+        if refusal is None:
+            self.pending.append(prepared)
+            if self.running:
+                self.block()
+        if self.after:
+            await self.after(payload)
+        answer = {"code": 0, "log": "", "hash": prepared.tx_hash, "codespace": ""}
+        return {"result": answer | (refusal or {})}
+
+    def _refusal(self, prepared: tr.PreparedTransaction, payload: dict) -> dict | None:
+        waiting = [json.loads(p.json_bytes)["payload"] for p in self.pending]
+        if any(p.tx_hash == prepared.tx_hash for p in self.pending):
+            return {"code": 1, "codespace": "mempool", "log": "tx already exists in mempool"}
+        if any((p["sender"], p["nonce"]) == (payload["sender"], payload["nonce"]) for p in waiting):
+            return {"code": 2, "codespace": "mempool",
+                    "log": "a transaction with this sender and nonce is already pending"}
+        reason = self._invalid(payload)
+        return {"code": 1, "log": f"TransactionException: {reason}"} if reason else None
+
+    def _invalid(self, payload: dict) -> str | None:
+        sender = payload["sender"]
+        if payload["chain_id"] != self.network:
+            return "Wrong chain"
+        if payload["nonce"] <= self.nonces.get(sender, -1):
+            return "Transaction nonce is invalid"
+        if self.balances.get(sender, Decimal(0)) < Decimal(payload["chi_supplied"]) / RATE:
+            return "Transaction sender has too few chi for this transaction"
+        if payload["contract"] != "_accounts":
+            return None if sender in self.records else "Account authorization failed: hybrid account required"
+        return self._invalid_transition(payload)
+
+    def _invalid_transition(self, payload: dict) -> str | None:
+        assert self.policy is not None
+        sender, record = payload["sender"], payload["kwargs"]["record"]
+        if payload["chi_supplied"] < self.policy["transition_chi"]:
+            return "insufficient registry chi budget"
+        if sender in self.records:
+            return "invalid account transition for current authority"
+        if payload["function"] == "enroll":
+            return None if self.policy.get("enrollment_open") and sender in self.legacy else "legacy enrollment is unavailable"
+        return None if account_address(AccountRecord.from_dict(record)) == sender else "invalid self-certifying account address"
+
+    # --- blocks -------------------------------------------------------------------
+
+    def block(self) -> None:
+        pending, self.pending = self.pending, []
+        for prepared in pending:
+            payload = json.loads(prepared.json_bytes)["payload"]
+            if self._invalid(payload):
+                continue  # evicted without a receipt
+            sender, kwargs = payload["sender"], payload["kwargs"]
+            self.nonces[sender] = payload["nonce"]
+            self.balances[sender] -= Decimal(payload["chi_supplied"]) / RATE
+            success = True
+            if payload["contract"] == "_accounts":
+                self.records[sender] = kwargs["record"]
+            elif payload["function"] == "transfer":
+                amount = number(kwargs["amount"])
+                success = amount <= self.balances[sender]
+                if success:
+                    self.balances[sender] -= amount
+                    self.balances[kwargs["to"]] = self.balances.get(kwargs["to"], Decimal(0)) + amount
+            self.receipts[prepared.tx_hash] = success
+            if success:
+                self.executed.append(payload)
+
+    async def get_tx_async(self, node_url: str, tx_hash: str, **_: Any) -> dict:
+        self._up()
+        if self.hide_receipts or tx_hash not in self.receipts:
+            return {"error": {"message": "Internal error", "data": f"tx ({tx_hash}) not found"}}
+        code = 0 if self.receipts[tx_hash] else 1
+        data = {"status": code, "result": None if code == 0 else "AssertionError('Not enough coins to send.')"}
+        return {"result": {"hash": tx_hash, "height": "9", "tx": {}, "tx_result": {"code": code, "data": data}}}
+
+    async def wait_for_tx_async(self, node_url: str, tx_hash: str, **_: Any) -> dict:
+        data = await self.get_tx_async(node_url, tx_hash)
+        if "error" in data:
+            raise TxTimeoutError(f"Timed out waiting for transaction {tx_hash}")
+        return data

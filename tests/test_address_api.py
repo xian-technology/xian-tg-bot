@@ -10,12 +10,14 @@ import pytest
 import constants
 from config import ConfigManager
 from plg.api.api import Api
+from wallet_crypto import WalletCipher
 
 
 @pytest.fixture
 def api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Api:
     monkeypatch.setattr(constants, "DIR_DAT", tmp_path / "data")
-    plugin = Api(SimpleNamespace(cfg=ConfigManager(tmp_path / "global.json")))
+    plugin = Api(SimpleNamespace(
+        cfg=ConfigManager(tmp_path / "global.json"), wallet_cipher=WalletCipher.from_hex("11" * 32)))
     plugin.notify = AsyncMock()
     return plugin
 
@@ -25,10 +27,11 @@ async def lookup(api: Api, telegram_id: str) -> dict:
 
 
 async def test_the_address_of_a_known_user(api: Api) -> None:
-    await api.exec_sql_global(await api.get_resource_global("create_wallets.sql"))
-    await api.exec_sql_global(await api.get_resource_global("insert_wallet.sql"), 7, "ab" * 32, "secret")
+    for table in ("wallets", "accounts"):
+        await api.exec_sql_global(await api.get_resource_global(f"create_{table}.sql"))
+    address = (await api.get_wallet(7)).public_key
 
-    assert await lookup(api, "7") == {"error": "", "success": True, "public_key": "ab" * 32}
+    assert await lookup(api, "7") == {"error": "", "success": True, "public_key": address}
     assert await lookup(api, "8") == {"error": "Unknown Telegram ID", "success": False, "public_key": ""}
     assert await lookup(api, "x") == {"error": "Invalid Telegram ID", "success": False, "public_key": ""}
 

@@ -48,6 +48,8 @@ class TelegramBot:
         # short-lived SDK clients of concurrent handlers (asyncio locks, so
         # tied to the bot's event loop).
         self.nonce_states: dict[tuple, NonceState] = {}
+        # Networks known to take only new keys, by chain ID
+        self.strict_chains: set[str] = set()
         self.kv_stores: dict[Path, KeyValueStore] = {}
         self.wallet_cipher: WalletCipher | None = None
 

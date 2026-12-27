@@ -8,6 +8,9 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-tg-bot/
 
 ### Added
 
+- On a network that takes only post-quantum accounts, everybody gets an address
+  that can receive at once and costs nothing. Before, the operator had to
+  prepare each user's account by hand. Old wallets stay in the database.
 - `/lottery show` posts your running lotteries again. If their message was
   deleted, nobody could end them and the deposit stayed locked.
 - `TG_TOKEN_FILE` reads the bot token from a file, as documented.
@@ -38,6 +41,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-tg-bot/
 
 ### Fixed
 
+- `/send` and `/testnet send` failed for accounts from
+  `XIAN_BOT_ACTIVE_BACKUP_DIR` as soon as the recipient was an address.
 - A payment whose answer from the node got lost was shown as failed, which
   invited a second payment. The bot now looks up what happened to it.
 - A lottery is posted even if the node or Telegram failed after the deposit.

@@ -26,7 +26,9 @@ from xian_py.wallet import Wallet
 
 import constants as c
 import utils as utl
+from account_keys import AccountWallet, StoredAccount, create_account
 from config import ConfigError, ConfigManager
+from custody import require_synced, user_wallet, verify_hybrid_wallet
 from kv_store import KeyValueStore
 from logging_setup import error_context, update_context
 from transactions import confirm_submission
@@ -155,10 +157,10 @@ class TGBFPlugin:
         """ Executes init() method. Make sure to return 'self' if you override it """
         await self.init()
 
-        # Create global db table for wallets
-        if not await self.table_exists_global("wallets"):
-            sql = await self.get_resource_global("create_wallets.sql")
-            await self.exec_sql_global(sql)
+        # Create global db tables for wallets
+        for table in ("wallets", "accounts"):
+            if not await self.table_exists_global(table):
+                await self.exec_sql_global(await self.get_resource_global(f"create_{table}.sql"))
 
         return self
 
@@ -936,26 +938,34 @@ class TGBFPlugin:
             return _whitelist
         return decorator
 
-    async def _require_legacy_custody(self) -> None:
-        pinned = os.getenv("XIAN_ACCOUNT_POLICY_VERSION")
-        strict = pinned is not None and parse_policy_version(pinned) == 2
-        if not strict and self.cfg_global.get("xian", "node"):
-            client = await self.get_xian()
-            policy = await client.get_state("_accounts", "policy")
-            strict = policy is not None and committed_policy_version(policy) == 2
-        if strict:
-            raise RuntimeError("Provision a registered hybrid account and configure XIAN_BOT_ACTIVE_BACKUP_DIR before accepting funds")
+    async def _strict_network(self, node: str | None, chain_id: str | None) -> XianAsync | None:
+        """The client of a network that takes only new keys, None for one that takes old keys."""
+        pinned = os.getenv("XIAN_ACCOUNT_POLICY_VERSION") if node is None else None
+        must_be_strict = pinned is not None and parse_policy_version(pinned) == 2
+        if not (must_be_strict or node or self.cfg_global.get("xian", "node")):
+            return None
+        client = await self.get_xian(node, chain_id)
+        # No network goes back to old keys, so the node has to say it only once.
+        if client.chain_id in self.tgb.strict_chains:
+            return client
+        policy = await client.get_state("_accounts", "policy")
+        if policy is None or committed_policy_version(policy) != 2:
+            if must_be_strict:
+                raise RuntimeError("XIAN_ACCOUNT_POLICY_VERSION is 2, but the network of the node takes old keys")
+            return None
+        await require_synced(client, client.chain_id)
+        self.tgb.strict_chains.add(client.chain_id)
+        return client
 
-    async def get_wallet(self, user_id, db_name="global.db") -> Wallet:
-        """ Return address and private key for given user_id.
-        If no wallet exists then it will be created. Private keys are
-        stored encrypted (see wallet_crypto). """
+    async def get_wallet(self, user_id, db_name="global.db", node: str = None, chain_id: str = None):
+        """ Return the wallet of the user on the given network, by default the bot's.
+        If none exists then it will be created, which costs nothing. Its keys
+        are stored encrypted (see wallet_crypto). """
 
         if user_id in SHARED_SENDERS:
             raise SharedSenderError()
 
-        cipher = getattr(self.tgb, "wallet_cipher", None)
-        if cipher is None:
+        if getattr(self.tgb, "wallet_cipher", None) is None:
             raise RuntimeError("Wallet encryption key is not configured")
 
         # Check if user already has a wallet
@@ -963,23 +973,26 @@ class TGBFPlugin:
         res = await self.exec_sql_global(sql, user_id, db_name=db_name)
         if not res["success"]:
             raise RuntimeError("Wallet lookup failed")
+        row = res["data"][0] if res["data"] else None
 
         backup_dir = os.getenv("XIAN_BOT_ACTIVE_BACKUP_DIR")
-        if not backup_dir:
-            await self._require_legacy_custody()
+        if row and backup_dir:
+            wallet = user_wallet(row[1], None, self.cfg_global.get("xian", "chain_id"))
+            return await verify_hybrid_wallet(await self.get_xian(), wallet)
 
-        # User already has a wallet
-        if res["data"]:
-            from custody import user_wallet, verify_hybrid_wallet
-            row = res["data"][0]
-            private_key = None if backup_dir else cipher.decrypt(user_id, row[2])
-            wallet = user_wallet(row[1], private_key, self.cfg_global.get("xian", "chain_id"))
-            if backup_dir:
-                return await verify_hybrid_wallet(await self.get_xian(), wallet)
-            return wallet
-
+        network = await self._strict_network(node, chain_id)
+        if network is not None:
+            return await self._get_account(user_id, network.chain_id, db_name)
         if backup_dir:
             raise RuntimeError("Provision a hybrid account and its active backup before use")
+        return await self._get_old_wallet(user_id, row, db_name)
+
+    async def _get_old_wallet(self, user_id: int, row: tuple | None, db_name: str) -> Wallet:
+        """ The Ed25519 wallet of a user, for networks that take such keys """
+
+        cipher = self.tgb.wallet_cipher
+        if row:
+            return user_wallet(row[1], cipher.decrypt(user_id, row[2]), self.cfg_global.get("xian", "chain_id"))
 
         # Create new wallet
         wallet = Wallet()
@@ -996,6 +1009,7 @@ class TGBFPlugin:
 
         # A simultaneous first request may have inserted another key. Return
         # only the canonical persisted identity, never the losing candidate.
+        sql = await self.get_resource_global("select_wallet.sql")
         persisted = await self.exec_sql_global(sql, user_id, db_name=db_name)
         if not persisted["success"] or not persisted["data"]:
             raise RuntimeError("Wallet lookup failed after creation")
@@ -1003,6 +1017,32 @@ class TGBFPlugin:
 
         self.log.info(f'Address {wallet.public_key} created for user ID {user_id}')
         return wallet
+
+    async def _stored_account(self, user_id: int, chain_id: str, db_name: str) -> StoredAccount | None:
+        sql = await self.get_resource_global("select_account.sql")
+        found = await self.exec_sql_global(sql, chain_id, user_id, db_name=db_name)
+        if not found["success"]:
+            raise RuntimeError("Wallet lookup failed")
+        return StoredAccount(chain_id, user_id, *found["data"][0]) if found["data"] else None
+
+    async def _get_account(self, user_id: int, chain_id: str, db_name: str) -> AccountWallet:
+        """ The account of a user on a strict network. Only what was stored and
+        read back is returned, so nobody pays to an address without keys. """
+
+        cipher = self.tgb.wallet_cipher
+        stored = await self._stored_account(user_id, chain_id, db_name)
+        if stored is None:
+            made = create_account(chain_id, user_id, cipher)
+            saved = await self.exec_sql_global(
+                await self.get_resource_global("insert_account.sql"),
+                chain_id, user_id, made.origin, made.address, made.seed, db_name=db_name)
+            if not saved["success"]:
+                raise RuntimeError("Wallet creation failed")
+            stored = await self._stored_account(user_id, chain_id, db_name)
+            if stored is None:
+                raise RuntimeError("Wallet lookup failed after creation")
+            self.log.info(f'Address {stored.address} created for user ID {user_id}')
+        return AccountWallet(stored, cipher)
 
     async def get_xian(self, node: str = None, chain_id: str = None, wallet: Wallet = None) -> XianAsync:
         """ Return a Xian Network node instance """

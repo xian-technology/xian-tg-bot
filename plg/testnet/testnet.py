@@ -31,7 +31,8 @@ class Testnet(TGBFPlugin):
             return
 
         user_id = update.message.from_user.id
-        user_wallet = await self.get_wallet(user_id)
+        user_wallet = await self.get_wallet(
+            user_id, node=self.cfg.get('testnet_node'), chain_id=self.cfg.get('chain_id'))
 
         if len(context.args) == 0:
             # Show help text for no arguments
@@ -185,7 +186,7 @@ class Testnet(TGBFPlugin):
             )
 
             # Validate target address
-            if not from_wallet.is_valid_key(to_address):
+            if not Wallet.is_valid_key(to_address):
                 await message.edit_text(f"{con.ERROR} Not a valid address!")
                 return
 

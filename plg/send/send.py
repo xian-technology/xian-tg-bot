@@ -3,6 +3,7 @@ import re
 
 from telegram import Update
 from telegram.ext import CallbackContext, CommandHandler
+from xian_py.wallet import Wallet
 
 import constants as con
 from logging_setup import error_context, transaction_context
@@ -113,7 +114,7 @@ class Send(TGBFPlugin):
 
         recipient = ''
         # Neither an address nor a contract: it can only be a name
-        if not from_wallet.is_valid_key(to) and not to.startswith('con_'):
+        if not Wallet.is_valid_key(to) and not to.startswith('con_'):
             if not NAME.fullmatch(to):
                 await message.edit_text(f"{con.ERROR} Not a valid address, contract or name!")
                 return

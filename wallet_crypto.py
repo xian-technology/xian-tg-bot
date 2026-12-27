@@ -3,7 +3,8 @@
 Each private key is sealed with XChaCha20-Poly1305 (libsodium via PyNaCl) under
 a 32-byte key from ``XIAN_BOT_WALLET_KEY``. The user id is authenticated as
 associated data, so a ciphertext copied to another user's row does not open.
-Stored form: ``xc1:`` followed by hex(nonce || ciphertext).
+Stored form: a prefix followed by hex(nonce || ciphertext). ``xc1:`` holds an
+Ed25519 private key, ``xs1:`` the master seed of an account.
 """
 
 from __future__ import annotations
@@ -24,7 +25,8 @@ from nacl.utils import random as random_bytes
 from credentials import WALLET_KEY, read_secret
 
 PREFIX = "xc1:"
-_AAD = b"xian-tg-bot/wallet/v1/"
+SEED_PREFIX = "xs1:"
+_AAD = {PREFIX: b"xian-tg-bot/wallet/v1/", SEED_PREFIX: b"xian-tg-bot/account/v1/"}
 
 
 class WalletKeyError(RuntimeError):
@@ -50,28 +52,40 @@ class WalletCipher:
         return stored.startswith(PREFIX)
 
     def encrypt(self, user_id: int, private_key: str) -> str:
-        nonce = random_bytes(crypto_aead_xchacha20poly1305_ietf_NPUBBYTES)
-        sealed = crypto_aead_xchacha20poly1305_ietf_encrypt(
-            private_key.encode("ascii"), _aad(user_id), nonce, self._key,
-        )
-        return PREFIX + (nonce + sealed).hex()
+        return self._seal(PREFIX, user_id, private_key)
 
     def decrypt(self, user_id: int, stored: str) -> str:
-        if not self.is_encrypted(stored):
+        return self._open(PREFIX, user_id, stored)
+
+    def seal_seed(self, user_id: int, seed: str) -> str:
+        return self._seal(SEED_PREFIX, user_id, seed)
+
+    def open_seed(self, user_id: int, stored: str) -> str:
+        return self._open(SEED_PREFIX, user_id, stored)
+
+    def _seal(self, prefix: str, user_id: int, secret: str) -> str:
+        nonce = random_bytes(crypto_aead_xchacha20poly1305_ietf_NPUBBYTES)
+        sealed = crypto_aead_xchacha20poly1305_ietf_encrypt(
+            secret.encode("ascii"), _aad(prefix, user_id), nonce, self._key,
+        )
+        return prefix + (nonce + sealed).hex()
+
+    def _open(self, prefix: str, user_id: int, stored: str) -> str:
+        if not stored.startswith(prefix):
             raise WalletKeyError(f"Wallet of user {user_id} is not encrypted")
         try:
-            blob = bytes.fromhex(stored.removeprefix(PREFIX))
+            blob = bytes.fromhex(stored.removeprefix(prefix))
             nonce = blob[:crypto_aead_xchacha20poly1305_ietf_NPUBBYTES]
             sealed = blob[crypto_aead_xchacha20poly1305_ietf_NPUBBYTES:]
             return crypto_aead_xchacha20poly1305_ietf_decrypt(
-                sealed, _aad(user_id), nonce, self._key,
+                sealed, _aad(prefix, user_id), nonce, self._key,
             ).decode("ascii")
         except (ValueError, CryptoError) as exc:
             raise WalletKeyError(f"Cannot open wallet of user {user_id} with the configured key") from exc
 
 
-def _aad(user_id: int) -> bytes:
-    return _AAD + str(int(user_id)).encode("ascii")
+def _aad(prefix: str, user_id: int) -> bytes:
+    return _AAD[prefix] + str(int(user_id)).encode("ascii")
 
 
 def load_wallet_cipher() -> WalletCipher | None:
@@ -86,12 +100,11 @@ async def validate_wallet_storage(db_path: Path, cipher: WalletCipher) -> None:
 
     resolved_path = await asyncio.to_thread(db_path.resolve)
     async with aiosqlite.connect(resolved_path.as_uri() + "?mode=ro", uri=True) as con:
-        async with con.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'wallets'"
-        ) as table:
-            if await table.fetchone() is None:
-                return
-
-        async with con.execute("SELECT user_id, privkey FROM wallets") as rows:
-            async for user_id, stored in rows:
-                cipher.decrypt(user_id, stored)
+        async with con.execute("SELECT name FROM sqlite_master WHERE type = 'table'") as names:
+            tables = {name async for name, in names}
+        for table, column, opens in (("wallets", "privkey", cipher.decrypt), ("accounts", "seed", cipher.open_seed)):
+            if table not in tables:
+                continue
+            async with con.execute(f"SELECT user_id, {column} FROM {table}") as rows:
+                async for user_id, stored in rows:
+                    opens(user_id, stored)
