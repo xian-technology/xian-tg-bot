@@ -13,13 +13,13 @@ from xian_runtime_types.decimal import canonical_fixed
 from xian_runtime_types.numeric_wire import decode_wire_numbers
 
 
-def event_subscription(event: str = "Tx") -> dict[str, Any]:
-    """Build the node subscription shared by the transaction listeners."""
+def event_subscription() -> dict[str, Any]:
+    """Build the subscription to every transaction of the node."""
     return {
         "jsonrpc": "2.0",
         "method": "subscribe",
         "id": 0,
-        "params": {"query": f"xian.event='{event}'"},
+        "params": {"query": "xian.event='Tx'"},
     }
 
 

@@ -35,6 +35,22 @@ def bot_plugin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, TG
     return bot, plugin
 
 
+async def test_the_leftover_folder_of_a_removed_plugin_is_no_plugin(
+    bot_plugin: tuple[Any, TGBFPlugin], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """git deletes the files of a removed plugin but not the folder with its __pycache__."""
+    bot, _ = bot_plugin
+    for folder in ("event/__pycache__", "send", "__pycache__"):
+        (tmp_path / "plg" / folder).mkdir(parents=True)
+    (tmp_path / "plg/send/send.py").touch()
+    monkeypatch.chdir(tmp_path)
+    bot.enable_plugin = AsyncMock()
+
+    await bot.load_plugins()
+
+    assert [enabled.args for enabled in bot.enable_plugin.await_args_list] == [("send",)]
+
+
 @pytest.mark.parametrize("group", [None, 0, 7])
 async def test_disabling_plugin_removes_every_alias_in_shared_group(
     bot_plugin: tuple[Any, TGBFPlugin],

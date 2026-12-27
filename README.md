@@ -31,7 +31,7 @@ flowchart LR
 
 | Group | Plugins |
 | --- | --- |
-| Wallet and chain | `balance`, `address`, `send`, `tip`, `rain`, `simulate`, `submit`, `approve`, `event`, `tokens`, `tokenomics` |
+| Wallet and chain | `balance`, `address`, `send`, `tip`, `rain`, `simulate`, `submit`, `approve`, `tokens`, `tokenomics` |
 | Markets and DEX | `price`, `chart`, `trend`, `buy`, `sell`, `cex`, `buybot` |
 | Network and data | `active`, `api`, `testnet`, `backup`, `update` |
 | Operator | `admin`, `manage`, `shutdown`, `logfile`, `debug`, `error`, `feedback` |

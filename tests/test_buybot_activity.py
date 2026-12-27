@@ -60,6 +60,13 @@ async def test_buy_alert_uses_the_committed_swap_and_actual_pair_tokens(
     assert f"Got <code>7</code> {received}" in text
 
 
+async def test_buybot_subscribes_to_transactions() -> None:
+    ws = SimpleNamespace(send=AsyncMock())
+    await plugin_instance(Buybot, "buybot").on_open(ws)
+    [request] = [json.loads(sent.args[0]) for sent in ws.send.await_args_list]
+    assert (request["method"], request["params"]) == ("subscribe", {"query": "xian.event='Tx'"})
+
+
 async def test_alert_shows_an_attackers_token_name_as_text() -> None:
     """Anyone can create a token and swap it; its name must not become a link."""
     hostile = '<a href="https://phish.example">Claim XIAN</a>'

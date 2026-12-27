@@ -215,13 +215,9 @@ class TelegramBot:
     async def load_plugins(self):
         """Load all plugins from the 'plg' folder"""
         try:
-            for _, folders, _ in os.walk(con.DIR_PLG):
-                for folder in folders:
-                    if folder.startswith("_"):
-                        continue
-                    logger.info(f"Plugin '{folder}' loading...")
-                    await self.enable_plugin(folder)
-                break
+            for name in plugin_names():
+                logger.info(f"Plugin '{name}' loading...")
+                await self.enable_plugin(name)
         except Exception as e:
             logger.bind(**error_context(e), handler='load_plugins').error('Load plugins failed')
             raise
@@ -324,6 +320,11 @@ class TelegramBot:
         if not issubclass(plugin_cls, TGBFPlugin):
             raise PluginLifecycleError(name, f"'{class_name}' is not a TGBFPlugin subclass")
         return plugin_cls
+
+
+def plugin_names() -> list[str]:
+    """Folders with a plugin: not __pycache__, nor what is left of a plugin that was removed"""
+    return [source.parent.name for source in con.DIR_PLG.glob("*/*.py") if source.stem == source.parent.name]
 
 
 def run() -> int:

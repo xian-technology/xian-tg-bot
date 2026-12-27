@@ -7,19 +7,20 @@ import argparse
 import asyncio
 import json
 import sys
+from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 import websockets
 from xian_py import XianAsync, XianClientConfig
+from xian_py.transaction import decode_str
 from xian_py.wallet import Wallet
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
-from plg.event.event import parse_tx_event_message, subscribe_to_events  # noqa: E402
-from transactions import can_confirm_submission  # noqa: E402
+from transactions import can_confirm_submission, event_subscription  # noqa: E402
 
 DEFAULT_RPC_URL = "http://127.0.0.1:26657"
 DEFAULT_FUNDED_PRIVATE_KEY = "1" * 64
@@ -32,6 +33,40 @@ def websocket_url(rpc_url: str) -> str:
     if url.startswith("http://"):
         return f"ws://{url.removeprefix('http://')}/websocket"
     raise ValueError(f"Unsupported RPC URL scheme: {rpc_url}")
+
+
+@dataclass(frozen=True)
+class TxEvent:
+    tx_hashes: list[str]
+    success: bool
+    result: Any
+
+
+def parse_tx_event(message: str) -> TxEvent | None:
+    event = json.loads(message).get("result")
+    if not isinstance(event, dict) or "events" not in event or "data" not in event:
+        return None  # an answer to the subscription
+    hashes = event["events"].get("tx.hash", [])
+    data = event["data"]["value"]["TxResult"]["result"]["data"]
+    receipt = json.loads(decode_str(data))
+    return TxEvent(
+        tx_hashes=hashes if isinstance(hashes, list) else [hashes],
+        success=receipt.get("status") == 0,
+        result=receipt.get("result"),
+    )
+
+
+async def subscribe_to_transactions(ws: websockets.ClientConnection) -> None:
+    request = event_subscription()
+    await ws.send(json.dumps(request))
+    while True:
+        response = json.loads(await ws.recv())
+        if response.get("id") != request["id"]:
+            continue
+        if "error" in response:
+            raise RuntimeError(f"Event subscription failed: {response['error']}")
+        if response.get("result") == {}:
+            return
 
 
 def normalize_balance(value: Any) -> Decimal:
@@ -48,7 +83,7 @@ async def wait_for_tx_event(
     ws_url = websocket_url(rpc_url)
 
     async with websockets.connect(ws_url, ping_interval=20, ping_timeout=30) as ws:
-        await subscribe_to_events(ws)
+        await subscribe_to_transactions(ws)
         ready.set()
         tx_hash = (await tx_hash_future).upper()
         deadline = asyncio.get_running_loop().time() + timeout_seconds
@@ -59,7 +94,7 @@ async def wait_for_tx_event(
                 raise TimeoutError(f"Timed out waiting for Tx event for {tx_hash}")
 
             message = await asyncio.wait_for(ws.recv(), timeout=remaining)
-            parsed = parse_tx_event_message(message)
+            parsed = parse_tx_event(message)
             if parsed is None:
                 continue
 

@@ -684,21 +684,20 @@ async def test_graphql_exception_logging_does_not_echo_token_url() -> None:
         logger.remove(handler)
 
 
-async def test_websocket_logs_keep_status_without_error_reason_or_event_payload() -> None:
-    from plg.event.event import Event
+async def test_buybot_logs_neither_a_failure_reason_nor_an_event_payload() -> None:
+    from plg.buybot.buybot import Buybot
 
-    event = Event.__new__(Event)
-    event.event = "Tx"
+    bot = Buybot.__new__(Buybot)
+    bot.notify = AsyncMock()
     records: list[str] = []
     handler = logger.add(records.append, level="DEBUG", format="{message} {extra}")
     try:
-        await event.on_error(ValueError("dummy-websocket-token-url"))
-        await event.on_close(None, 1000, "dummy-close-payload")
-        await event.on_message(None, '{"result": null, "data": "dummy-event-payload"}')
+        await bot.on_message('{"result": null, "data": "dummy-event-payload"}')
+        await bot.on_message("dummy-event-payload")
+        await bot.process_transaction({"data": "dummy-event-payload"})
         output = "".join(records)
         assert "dummy-" not in output
-        assert "ValueError" in output and "1000" in output
-        assert event.is_connected is False
+        assert "JSONDecodeError" in output and "AttributeError" in output
     finally:
         logger.remove(handler)
 

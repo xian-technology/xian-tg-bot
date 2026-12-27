@@ -14,6 +14,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-tg-bot/
 
 ### Changed
 
+- The plugin `event` is gone. It kept a connection to the node and read every
+  transaction, but nothing used it.
 - `buybot` and `manage` come without chats, topics and users. The files named those
   of a real group. If your bot uses them, save both files before you update and put
   them back afterwards, see [Updating](docs/OPERATIONS.md#updating). In a restored
