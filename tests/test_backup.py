@@ -27,12 +27,13 @@ def database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return path
 
 
-async def backup(send: AsyncMock) -> AsyncMock:
+async def backup(send: AsyncMock, *args: str) -> AsyncMock:
     plugin = object.__new__(Backup)
+    plugin.is_enabled = lambda name: name == "tip"
     status = AsyncMock()
     message = SimpleNamespace(reply_text=AsyncMock(return_value=status))
     update = SimpleNamespace(message=message, effective_user=SimpleNamespace(id=1))
-    context = SimpleNamespace(args=[], bot=SimpleNamespace(send_document=send))
+    context = SimpleNamespace(args=list(args), bot=SimpleNamespace(send_document=send))
     await inspect.unwrap(Backup.backup_callback)(plugin, update, context)
     return status
 
@@ -74,3 +75,38 @@ async def test_a_file_that_cannot_be_read_is_named(database: Path, tmp_path: Pat
     await backup(send)
 
     assert "gone.json" in send.await_args.kwargs["caption"]
+
+
+async def test_a_backup_of_one_plugin_holds_only_its_files(database: Path, tmp_path: Path) -> None:
+    for name in ("tip", "rain"):
+        (tmp_path / "plg" / name).mkdir(parents=True)
+        (tmp_path / "plg" / name / f"{name}.py").write_text("")
+    names: list[str] = []
+
+    async def keep(**kwargs: object) -> None:
+        with zipfile.ZipFile(io.BytesIO(kwargs["document"].read())) as zf:
+            names.extend(zf.namelist())
+
+    await backup(AsyncMock(side_effect=keep), "TIP")
+    assert names == ["tip.py"]
+
+    send = AsyncMock()
+    await backup(send, "../dat")
+    send.assert_not_awaited()
+
+
+async def test_an_archive_that_cannot_be_written_is_reported(
+    database: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def disk_full(plugin: Backup, filepath: Path, base_dir: Path) -> None:
+        filepath.write_bytes(b"PK")
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(Backup, "write_archive", disk_full)
+    send = AsyncMock()
+
+    status = await backup(send)
+
+    send.assert_not_awaited()
+    assert "No space left on device" in status.edit_text.await_args.args[0]
+    assert not list((tmp_path / "bck").iterdir())
