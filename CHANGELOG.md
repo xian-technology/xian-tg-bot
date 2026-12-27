@@ -46,6 +46,10 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-tg-bot/
   no longer loaded.
 - `/address/{telegram_id}` answers a failed lookup with an error. It returned
   the first letter of the database's message as the address, marked as success.
+- `/backup` copies each database as of one moment, also while the bot writes to
+  it. It names files it could not read, and an archive
+  that Telegram refuses, for example for its size, stays on the disk as the
+  message says.
 - Buy alerts watch the current DEX, `con_dex`. They also come back after the
   node was away for more than half a minute, which ended them until a restart.
 - Feedback that contains `<` reaches the administrator.

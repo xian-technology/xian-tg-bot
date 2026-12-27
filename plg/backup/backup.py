@@ -1,7 +1,10 @@
+import asyncio
 import html
 import os
+import sqlite3
 import time
 import zipfile
+from contextlib import closing
 from pathlib import Path
 
 from telegram import Update
@@ -11,6 +14,15 @@ import constants as con
 from credentials import secret_files
 from logging_setup import error_context
 from plugin import TGBFPlugin
+
+
+def add_file(archive: zipfile.ZipFile, path: Path, name: Path) -> None:
+    if path.suffix != ".db":
+        archive.write(path, name)
+        return
+    # A plain copy can mix two states of a database that the bot writes to
+    with closing(sqlite3.connect(path, timeout=30)) as database:
+        archive.writestr(str(name), database.serialize(), zipfile.ZIP_DEFLATED)
 
 
 class Backup(TGBFPlugin):
@@ -45,6 +57,7 @@ class Backup(TGBFPlugin):
             '.dll',
             '.dylib',
             '.DS_Store',
+            '.db-journal',  # Belongs to a write under way and would undo parts of the copy
             '.zip'  # Exclude ZIP files to prevent recursive backups
         }
 
@@ -76,6 +89,30 @@ class Backup(TGBFPlugin):
 
         return False
 
+    def write_archive(self, filepath: Path, base_dir: Path) -> tuple[int, list[str]]:
+        """Return the number of files in the archive and the names of those that could not be read"""
+        file_count, skipped = 0, []
+        with zipfile.ZipFile(filepath, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for root, dirs, files in os.walk(base_dir, topdown=True):
+                root_path = Path(root)
+
+                # Filter directories in-place
+                dirs[:] = [d for d in dirs if not self.should_exclude(str(root_path / d), d)]
+
+                for file in files:
+                    file_path = root_path / file
+                    if self.should_exclude(str(file_path), file):
+                        continue
+                    arcname = file_path.relative_to(base_dir)
+                    try:
+                        add_file(zf, file_path, arcname)
+                    except Exception as e:
+                        self.log.bind(**error_context(e), handler='write_archive').error('File not in backup')
+                        skipped.append(str(arcname))
+                    else:
+                        file_count += 1
+        return file_count, skipped
+
     @TGBFPlugin.owner(hidden=True)
     @TGBFPlugin.private(hidden=True)
     @TGBFPlugin.logging()
@@ -105,38 +142,13 @@ class Backup(TGBFPlugin):
             base_dir = Path(con.DIR_PLG) / command if command else Path.cwd()
             self.log.debug(f"Starting backup of {base_dir} to {filepath}")
 
-            # Create backup archive
-            file_count = 0
             try:
-                with zipfile.ZipFile(filepath, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                    # Walk through directory tree
-                    for root, dirs, files in os.walk(base_dir, topdown=True):
-                        root_path = Path(root)
-
-                        # Filter directories in-place
-                        dirs[:] = [d for d in dirs if not self.should_exclude(str(root_path / d), d)]
-
-                        # Add files that shouldn't be excluded
-                        for file in files:
-                            file_path = root_path / file
-                            if not self.should_exclude(str(file_path), file):
-                                arcname = file_path.relative_to(base_dir)
-                                try:
-                                    zf.write(file_path, arcname)
-                                    file_count += 1
-                                    if file_count % 20 == 0:  # Update status every 20 files
-                                        await status_message.edit_text(
-                                            f"{con.WAIT} Creating backup... ({file_count} files)"
-                                        )
-                                    self.log.debug(f"Added to backup: {arcname}")
-                                except Exception as e:
-                                    self.log.bind(**error_context(e), handler='backup_callback').error('Backup callback failed')
-
+                # In a thread, so that the bot can finish what it is writing
+                file_count, skipped = await asyncio.to_thread(self.write_archive, filepath, base_dir)
             except Exception as e:
                 self.log.bind(**error_context(e), handler='backup_callback').error('Backup callback failed')
                 await status_message.edit_text(f"{con.ERROR} Failed to create ZIP: {html.escape(str(e))}")
-                if filepath.exists():
-                    filepath.unlink()
+                filepath.unlink(missing_ok=True)
                 return
 
             self.log.debug(f"ZIP creation completed with {file_count} files")
@@ -152,6 +164,7 @@ class Backup(TGBFPlugin):
                         chat_id=update.effective_user.id,
                         caption=(
                             f"{con.DONE} App backup created with {file_count} files"
+                            + (f"\n{con.WARNING} Not included: {html.escape(', '.join(skipped)[:500])}" if skipped else "")
                             + ("\nKeep verified hybrid active and offline recovery backups separately; "
                                "this app archive is not a complete custody backup."
                                if os.environ.get("XIAN_BOT_ACTIVE_BACKUP_DIR") else "")
@@ -172,11 +185,9 @@ class Backup(TGBFPlugin):
                     f"The backup was created at: {filepath}"
                 )
                 return
-            finally:
-                # Cleanup backup file
-                if filepath.exists():
-                    filepath.unlink()
-                    self.log.debug("Backup file cleaned up")
+
+            filepath.unlink()
+            self.log.debug("Backup file cleaned up")
 
             # Success - remove status message
             await status_message.delete()
@@ -184,6 +195,3 @@ class Backup(TGBFPlugin):
         except Exception as e:
             self.log.bind(**error_context(e), handler='backup_callback').error('Backup callback failed')
             await status_message.edit_text(f"{con.ERROR} Backup failed: {html.escape(str(e))}")
-            # Final cleanup attempt
-            if filepath.exists():
-                filepath.unlink()
