@@ -4,7 +4,8 @@ import asyncio
 import html
 import inspect
 import os
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import wraps
@@ -26,7 +27,13 @@ from xian_py.wallet import Wallet
 
 import constants as c
 import utils as utl
-from account_keys import AccountWallet, StoredAccount, create_account
+from account_keys import (
+    AccountError,
+    AccountWallet,
+    StoredAccount,
+    create_account,
+    is_registered,
+)
 from config import ConfigError, ConfigManager
 from custody import require_synced, user_wallet, verify_hybrid_wallet
 from kv_store import KeyValueStore
@@ -35,6 +42,11 @@ from transactions import confirm_submission
 
 if TYPE_CHECKING:
     from main import TelegramBot
+
+
+# The message with the command that runs now, for a word in between. Every
+# command runs in its own task and so sees its own message.
+current_message: ContextVar[Any] = ContextVar("current_message")
 
 
 class SharedXian(XianAsync):
@@ -46,19 +58,26 @@ class SharedXian(XianAsync):
     later payout until a restart, the refused request drops that state and
     the next request starts from the committed nonce, which at most one of
     the lost and the new transaction can use.
+
+    ``open_account`` runs before a user's account signs: the network has to
+    know the account first.
     """
 
-    def __init__(self, *args: Any, nonce_states: dict[tuple, NonceState], **kwargs: Any):
+    def __init__(self, *args: Any, nonce_states: dict[tuple, NonceState],
+                 open_account: Callable[..., Awaitable[None]] | None = None, **kwargs: Any):
         super().__init__(*args, **kwargs)
         self._shared_states = nonce_states
+        self._open_account = open_account
 
     def _nonce_state(self, chain_id: str | None = None) -> NonceState:
         key = (chain_id or self.chain_id, self.wallet.public_key)
         return self._shared_states.setdefault(key, NonceState())
 
-    async def send_tx(self, *args: Any, **kwargs: Any) -> TransactionSubmission:
+    async def send_tx(self, contract: str, function: str, kwargs: dict, *args: Any, **options: Any) -> TransactionSubmission:
+        if self._open_account and isinstance(self.wallet, AccountWallet):
+            await self._open_account(self, contract, function, kwargs)
         try:
-            return await super().send_tx(*args, **kwargs)
+            return await super().send_tx(contract, function, kwargs, *args, **options)
         except NonceReservationError:
             self._shared_states.pop((self.chain_id, self.wallet.public_key), None)
             raise
@@ -699,6 +718,9 @@ class TGBFPlugin:
         """ Admin in global config will get a message with the given text.
          Primarily used for exceptions but can be used with other inputs too. """
 
+        if isinstance(msg, AccountError):
+            return False  # the user's matter; see alert() of the accounts plugin
+
         if isinstance(msg, Exception):
             incident = error_context(msg)
             self.log.bind(**incident).error("Plugin operation failed")
@@ -722,6 +744,7 @@ class TGBFPlugin:
             @wraps(func)
             async def _logging(self, update: Update, context: CallbackContext, **kwargs):
                 TGBFPlugin.log.bind(**update_context(update, func.__name__)).debug("Handling update")
+                current_message.set(getattr(update, "effective_message", None))
 
                 try:
                     if asyncio.iscoroutinefunction(func):
@@ -1056,6 +1079,7 @@ class TGBFPlugin:
         xian = SharedXian(
             node, chain_id, wallet, session=await self.tgb.get_xian_session(),
             config=XianClientConfig(vm_profile="xian_vm_v2"), nonce_states=self.tgb.nonce_states,
+            open_account=self._open_account,
         )
 
         if chain_id is None:
@@ -1064,6 +1088,20 @@ class TGBFPlugin:
                 self.cfg_global.set(xian.chain_id, 'xian', 'chain_id')
 
         return xian
+
+    async def _open_account(self, client: XianAsync, contract: str, function: str, kwargs: dict) -> None:
+        """ Make sure that the network knows the account that is about to sign this call """
+
+        key = (client.chain_id, client.wallet.public_key)
+        if key in self.tgb.registered_accounts:
+            return
+        if await is_registered(client):
+            self.tgb.registered_accounts.add(key)
+            return
+        accounts = self.get_plugin("accounts")
+        if accounts is None:
+            raise AccountError("The operator of this bot has switched off new accounts. Your funds stay at your address.")
+        await accounts.register(client, contract, function, kwargs)
 
     async def confirm_tx(self, client: XianAsync, submission: TransactionSubmission,
                          callback: Callable | None = None) -> tuple[bool | None, Any]:

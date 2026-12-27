@@ -7,15 +7,21 @@ registration (`registration.py`).
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from xian_py.account_master import account_backup_from_master, create_account_master
-from xian_py.hybrid import HybridWallet
+from xian_py.hybrid import AccountTransitionDraft, HybridWallet
+from xian_py.transaction import PreparedTransaction, prepare_transaction
 
 from wallet_crypto import WalletCipher, WalletKeyError
 
 NEW = "new"  # the address follows from the keys
+
+
+class AccountError(RuntimeError):
+    """Tells users why their account cannot spend yet. It is no fault of the bot."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,3 +59,37 @@ def create_account(chain_id: str, user_id: int, cipher: WalletCipher) -> StoredA
     return StoredAccount(
         chain_id, user_id, NEW, master["sender"], cipher.seal_seed(user_id, master["master_seed"]),
     )
+
+
+class _StoredDraft(AccountTransitionDraft):
+    """New keys that may sign their registration, because they were read from the database."""
+
+    ready = True
+
+    def __init__(self, master: Mapping[str, Any]):
+        self.active = account_backup_from_master(master, "active")
+        self.recovery = account_backup_from_master(master, "recovery")
+
+
+def sign_registration(master: Mapping[str, Any], nonce: int, chi: int) -> PreparedTransaction:
+    draft = _StoredDraft(master)
+    payload = {
+        "chain_id": master["chain_id"],
+        "sender": master["sender"],
+        "contract": "_accounts",
+        "function": "create",
+        "nonce": nonce,
+        "chi_supplied": chi,
+        "kwargs": {"record": master["record"]},
+    }
+    return prepare_transaction(draft.sign(payload))
+
+
+async def is_registered(client: Any) -> bool:
+    """Whether the network knows the account of `client.wallet`, with these keys."""
+    record = await client.get_state("_accounts", "records", client.wallet.public_key)
+    if record is None:
+        return False
+    if record != client.wallet.public_record:
+        raise RuntimeError("The network knows this address with other keys than the bot")
+    return True

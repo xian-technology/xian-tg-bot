@@ -25,6 +25,12 @@ def add_file(archive: zipfile.ZipFile, path: Path, name: Path) -> None:
         archive.writestr(str(name), database.serialize(), zipfile.ZIP_DEFLATED)
 
 
+def account_files() -> set[Path]:
+    """Encrypted accounts of the operator"""
+    names = ("XIAN_BOT_FAUCET_ACTIVE_BACKUP_FILE", "XIAN_BOT_OPERATOR_ACTIVE_BACKUP_FILE")
+    return {Path(os.environ[name]).resolve() for name in names if os.environ.get(name)}
+
+
 class Backup(TGBFPlugin):
 
     async def init(self):
@@ -65,12 +71,9 @@ class Backup(TGBFPlugin):
         # them the encrypted wallets in the database cannot be opened
         location = Path(path).resolve()
         custody_dir = os.getenv("XIAN_BOT_ACTIVE_BACKUP_DIR")
-        faucet_file = os.getenv("XIAN_BOT_FAUCET_ACTIVE_BACKUP_FILE")
         if custody_dir and location.is_relative_to(Path(custody_dir).resolve()):
             return True
-        if faucet_file and location == Path(faucet_file).resolve():
-            return True
-        if location in secret_files():
+        if location in secret_files() | account_files():
             return True
 
         # Excluded directories are matched by their own name; the backup walk

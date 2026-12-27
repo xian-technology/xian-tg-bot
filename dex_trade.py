@@ -197,6 +197,7 @@ class DexTradePlugin(TGBFPlugin):
         )
         return InlineKeyboardMarkup(menu)
 
+    @TGBFPlugin.logging()
     async def confirm_callback(self, update: Update, context: CallbackContext) -> None:
         self.log.debug("Trade confirmation callback received")
         if not update.callback_query.data.startswith(self.name):

@@ -50,6 +50,8 @@ class TelegramBot:
         self.nonce_states: dict[tuple, NonceState] = {}
         # Networks known to take only new keys, by chain ID
         self.strict_chains: set[str] = set()
+        # Accounts known to be open, by chain ID and address
+        self.registered_accounts: set[tuple[str, str]] = set()
         self.kv_stores: dict[Path, KeyValueStore] = {}
         self.wallet_cipher: WalletCipher | None = None
 

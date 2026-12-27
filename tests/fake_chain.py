@@ -25,6 +25,11 @@ def number(value: Any) -> Decimal:
     return Decimal(value["__fixed__"] if isinstance(value, dict) else str(value))
 
 
+def plain(value: Decimal) -> str:
+    text = f"{value:f}"
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
 class Chain:
     def __init__(self, policy: dict | None = POLICY) -> None:
         self.policy = policy
@@ -90,7 +95,7 @@ class Chain:
         if isinstance(value, dict):
             text, kind = encode_wire(value), "dict"
         else:
-            text = str(value)
+            text = plain(value) if isinstance(value, Decimal) else str(value)
             kind = {bool: "bool", int: "int", Decimal: "decimal"}[type(value)]
         encoded = tr.b64encode(text.encode()).decode()
         return {"result": {"response": {"code": 0, "value": encoded, "info": kind}}}

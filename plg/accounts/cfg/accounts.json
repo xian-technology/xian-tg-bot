@@ -1,0 +1,7 @@
+{
+    "description": "Accounts that the bot opened and paid for",
+    "pay": true,
+    "per_day": 20,
+    "reserve": 50,
+    "min_balance": 1
+}
