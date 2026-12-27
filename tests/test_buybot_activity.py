@@ -2,12 +2,14 @@ import json
 from base64 import b64encode
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from typing import Any
+from unittest.mock import AsyncMock, call
 
 import pytest
 
+import plg.buybot.buybot as buybot
 from plg.buybot.buybot import Buybot
-from tests.test_command_safety import plugin_instance
+from tests.test_command_safety import ROOT, plugin_instance
 
 
 @pytest.mark.parametrize(
@@ -71,3 +73,57 @@ async def test_alert_shows_an_attackers_token_name_as_text() -> None:
     text = send_message.await_args_list[0].kwargs["text"]
     assert "phish.example" in text and "<a href=\"" not in text
     assert "title='" not in text
+
+
+async def test_buy_alerts_come_back_after_a_long_outage_of_the_node(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Stop(BaseException):
+        """Ends the endless loop of the plugin."""
+
+    class Connection:
+        def __init__(self, *messages: str) -> None:
+            self.messages = list(messages)
+
+        async def __aenter__(self) -> "Connection":
+            return self
+
+        async def __aexit__(self, *_exc: object) -> None:
+            pass
+
+        def __aiter__(self) -> "Connection":
+            return self
+
+        async def __anext__(self) -> str:
+            if not self.messages:
+                raise StopAsyncIteration  # the node closed the connection
+            return self.messages.pop(0)
+
+    outage = [OSError("connection refused")] * 9
+    connections = iter([*outage, Connection("swap"), Stop()])
+
+    def connect(uri: str) -> Connection:
+        assert uri == "wss://node.example/websocket"
+        result = next(connections)
+        if isinstance(result, BaseException):
+            raise result
+        return result
+
+    monkeypatch.setattr(buybot.websockets, "connect", connect)
+    sleep = AsyncMock()
+    monkeypatch.setattr(buybot.asyncio, "sleep", sleep)
+    bot = plugin_instance(Buybot, "buybot")
+    bot._cfg_global = SimpleNamespace(get=lambda *_keys: "https://node.example")
+    bot.on_open, bot.on_message = AsyncMock(), AsyncMock()
+
+    with pytest.raises(Stop):
+        await bot.websocket_loop()
+
+    bot.on_message.assert_awaited_once_with("swap")
+    # Slower with every failure, at most a minute, and fast again after a message
+    assert sleep.await_args_list == [call(secs) for secs in (1, 2, 4, 8, 16, 32, 60, 60, 60, 1)]
+
+
+def test_the_shipped_settings_watch_the_dex_that_buy_and_sell_use() -> None:
+    def shipped(plugin: str) -> dict[str, Any]:
+        return json.loads((ROOT / f"plg/{plugin}/cfg/{plugin}.json").read_text())
+
+    assert shipped("buy")["dex_contract"] in shipped("buybot")["watched_contracts"]

@@ -1,5 +1,4 @@
 import asyncio
-import gc
 import html
 import json
 from decimal import Decimal
@@ -22,14 +21,9 @@ class Buybot(TGBFPlugin):
     websocket_task: asyncio.Task[None] | None = None
 
     async def init(self):
-        # Load configuration with proper defaults to avoid None values
         self.watched_chats = self.cfg.get("watched_chats") or []
-        self.watched_contracts = self.cfg.get("watched_contracts") or ["con_dex_v2"]
-        self.watched_functions = self.cfg.get("watched_functions") or [
-            "swapExactTokenForTokenSupportingFeeOnTransferTokens",
-            "swapExactTokenForToken",
-            "swapTokenForExactToken"
-        ]
+        self.watched_contracts = self.cfg.get("watched_contracts") or []
+        self.watched_functions = self.cfg.get("watched_functions") or []
 
         # Cache for token symbols and pair information
         self.token_symbols_cache = {}
@@ -54,16 +48,6 @@ class Buybot(TGBFPlugin):
         """Handle buybot command to manage settings"""
         if not update.message:
             return
-
-        # Ensure our lists are initialized
-        if self.watched_chats is None:
-            self.watched_chats = []
-        if self.watched_contracts is None:
-            self.watched_contracts = ["con_dex_v2"]
-        if self.watched_functions is None:
-            self.watched_functions = ["swapExactTokenForTokenSupportingFeeOnTransferTokens",
-                                      "swapExactTokenForToken",
-                                      "swapTokenForExactToken"]
 
         if not context.args:
             await update.message.reply_text(await self.get_info())
@@ -342,50 +326,24 @@ class Buybot(TGBFPlugin):
             await update.message.reply_text(await self.get_info())
 
     async def websocket_loop(self):
-        """Establish WebSocket connection to listen for DEX events"""
-        retry_attempts = 0
-        max_retries = 5
-        base_wait_time = 1
+        """Listen for DEX events; reconnect for as long as the plugin runs"""
+        # http://node -> ws://node and https://node -> wss://node
+        uri = self.cfg_global.get('xian', 'node').replace('http', 'ws', 1) + '/websocket'
+        wait_secs = 1
 
         while True:
             try:
                 self.log.info('Initiating buybot websocket connection...')
-
-                # Get node URL from global config
-                uri = self.cfg_global.get('xian', 'node')
-
-                if uri.startswith('https://'):
-                    uri = uri.replace('https://', 'wss://')
-                elif uri.startswith('http://'):
-                    uri = uri.replace('http://', 'ws://')
-                else:
-                    self.log.error("Unsupported URI scheme in node URL.")
-                    return
-
-                uri += '/websocket'
-
                 async with websockets.connect(uri) as ws:
                     await self.on_open(ws)
-                    try:
-                        async for message in ws:
-                            await self.on_message(message)
-                            # Reset retry attempts on successful message
-                            retry_attempts = 0
-                    except websockets.ConnectionClosed as e:
-                        self.log.bind(**error_context(e), handler='websocket_loop').warning('Websocket loop failed')
+                    async for message in ws:
+                        wait_secs = 1
+                        await self.on_message(message)
             except Exception as e:
                 self.log.bind(**error_context(e), handler='websocket_loop').error('Websocket loop failed')
-                gc.collect()
 
-                retry_attempts += 1
-                if retry_attempts > max_retries:
-                    self.log.error('Max retries reached. Stopping buybot websocket loop.')
-                    break
-
-                # Exponential backoff, cap at 60 seconds
-                wait_secs = min(base_wait_time * (2 ** (retry_attempts - 1)), 60)
-                self.log.bind(**error_context(e), handler='websocket_loop').info('Websocket loop failed')
-                await asyncio.sleep(wait_secs)
+            await asyncio.sleep(wait_secs)
+            wait_secs = min(wait_secs * 2, 60)
 
     async def on_open(self, ws):
         """Handle WebSocket connection open"""
@@ -607,7 +565,7 @@ class Buybot(TGBFPlugin):
             await self.notify(e)
 
     async def _send_buy_alert(self, message, got_token, xian_amount):
-        for chat in self.watched_chats or []:
+        for chat in self.watched_chats:
             try:
                 minimum = chat.get("min_value")
                 if minimum is not None and xian_amount < trade_amount(minimum):
