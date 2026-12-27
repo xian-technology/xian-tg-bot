@@ -687,3 +687,18 @@ async def test_buy_approves_only_when_allowance_is_below_the_bound(allowance: st
     await press_trade("buy", client)
     assert client.approve.await_count == int(approves)
     client.send_tx.assert_awaited_once()
+
+
+async def test_feedback_reaches_the_administrator_as_plain_text() -> None:
+    from plg.feedback.feedback import Feedback
+
+    bot = plugin_instance(Feedback, "feedback")
+    bot._cfg = config({})
+    bot.notify, bot.get_resource, bot.exec_sql = AsyncMock(return_value=True), AsyncMock(), AsyncMock()
+    user = SimpleNamespace(id=7, username=None, first_name="<b>Eve")
+    message = SimpleNamespace(from_user=user, text="/feedback I <3 it", reply_text=AsyncMock())
+
+    await inspect.unwrap(Feedback.init_callback)(
+        bot, SimpleNamespace(message=message), SimpleNamespace(args=["I", "<3", "it"]))
+
+    bot.notify.assert_awaited_once_with("Feedback from &lt;b&gt;Eve: I &lt;3 it")

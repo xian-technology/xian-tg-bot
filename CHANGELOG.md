@@ -44,3 +44,4 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-tg-bot/
   error.
 - Buy alerts watch the current DEX, `con_dex`. They also come back after the
   node was away for more than half a minute, which ended them until a restart.
+- Feedback that contains `<` reaches the administrator.

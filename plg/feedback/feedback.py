@@ -1,3 +1,5 @@
+import html
+
 from telegram import Update
 from telegram.ext import CallbackContext, CommandHandler
 
@@ -30,7 +32,7 @@ class Feedback(TGBFPlugin):
         name = f"@{user.username}" if user.username else user.first_name
 
         feedback = update.message.text.replace(f"/{self.handle} ", "")
-        await self.notify(f"Feedback from {name}: {feedback}")
+        await self.notify(html.escape(f"Feedback from {name}: {feedback}"))
 
         sql = await self.get_resource("insert_feedback.sql")
         await self.exec_sql(sql, user.id, name, user.username, feedback)
