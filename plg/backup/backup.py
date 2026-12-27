@@ -26,9 +26,9 @@ def add_file(archive: zipfile.ZipFile, path: Path, name: Path) -> None:
 
 
 def account_files() -> set[Path]:
-    """Encrypted accounts of the operator"""
-    names = ("XIAN_BOT_FAUCET_ACTIVE_BACKUP_FILE", "XIAN_BOT_OPERATOR_ACTIVE_BACKUP_FILE")
-    return {Path(os.environ[name]).resolve() for name in names if os.environ.get(name)}
+    """The encrypted account of the faucet"""
+    path = os.environ.get("XIAN_BOT_FAUCET_ACTIVE_BACKUP_FILE")
+    return {Path(path).resolve()} if path else set()
 
 
 class Backup(TGBFPlugin):

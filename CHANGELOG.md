@@ -8,19 +8,15 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-tg-bot/
 
 ### Added
 
-- On a network that takes only post-quantum accounts, everybody gets an address
-  that can receive at once and costs nothing. Before, the operator had to
-  prepare each user's account by hand. Old wallets stay in the database.
-- The first command that spends opens the user's account. The operator's own
-  account pays the 8.192 XIAN for it, once per user, at most 20 times a day,
-  and keeps a reserve. The limits and an off switch are in the settings of the
-  new plugin `accounts`, and `/accounts` shows the operator what was paid for.
-  Without an operator account the bot starts and addresses can receive.
+- On a network that takes only post-quantum accounts, everybody gets an account
+  of their own that receives and spends at once. Nobody registers it or pays for
+  it: its first transaction carries the keys and costs the same as any other.
+  Before, the operator had to prepare each user's account by hand. Old wallets
+  stay in the database.
 - If the network lists a user's old address for the upgrade, the bot keeps the
   address and gives it new keys at the first spend. The address pays the fee
-  itself. `/accounts upgrade` does this for all users, also for those who never
-  come back, before the network closes the upgrade. Needs an `xian-tech-py`
-  that reads `enrollment_open`.
+  itself. The new command `/accounts upgrade` does this for all users, also for
+  those who never come back, before the network closes the upgrade.
 - `/lottery show` posts your running lotteries again. If their message was
   deleted, nobody could end them and the deposit stayed locked.
 - `TG_TOKEN_FILE` reads the bot token from a file, as documented.

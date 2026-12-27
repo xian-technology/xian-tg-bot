@@ -116,7 +116,7 @@ async def test_sql_constraint_failure_rolls_back_entire_statement(db_plugin: TGB
 async def test_hybrid_deposit_requires_current_custody(
     db_plugin: TGBFPlugin, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from xian_py.hybrid import AccountTransitionDraft
+    from xian_py.hybrid import AccountTransitionDraft, encrypt_backup
 
     await create_wallet_table(db_plugin)
     address = (await db_plugin.get_wallet(23)).public_key
@@ -131,9 +131,12 @@ async def test_hybrid_deposit_requires_current_custody(
     client = SimpleNamespace(get_node_status=AsyncMock(return_value=status), get_state=AsyncMock())
     monkeypatch.setattr(db_plugin, "get_xian", AsyncMock(return_value=client))
 
-    client.get_state.side_effect = [policy, None]
-    with pytest.raises(RuntimeError, match="registered"):
-        await db_plugin.get_wallet(23)
+    for version in (None, 2):
+        backup = {**draft.active, **({"policy_version": version} if version else {})}
+        (tmp_path / f"{address}.json").write_text(encrypt_backup(backup, password))
+        client.get_state.side_effect = [policy, None]
+        with pytest.raises((RuntimeError, ValueError), match="account record"):
+            await db_plugin.get_wallet(23)
 
     client.get_state.side_effect = [policy, AccountTransitionDraft("local-test", address, 1).active["record"]]
     with pytest.raises(ValueError, match="differs"):

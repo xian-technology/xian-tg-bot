@@ -1,8 +1,8 @@
 """Accounts that the bot makes for its users on a strict network.
 
 One master seed gives all keys of an account, and the address follows from the keys. So an
-address exists, and can receive, before the network knows the account. It can spend after its
-registration (`registration.py`).
+address exists as soon as its seed does: it can receive, and its first transaction carries the
+keys. Only an old Ed25519 address that the network lists needs a registration (`upgrade.py`).
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ class StoredAccount:
         return master
 
 
-class AccountWallet(HybridWallet):
+class UserWallet(HybridWallet):
     """Signs for a user's account. It has the keys for spending, not those for recovery."""
 
     def __init__(self, stored: StoredAccount, cipher: WalletCipher):
@@ -53,7 +53,7 @@ class AccountWallet(HybridWallet):
 
 
 def _master(chain_id: str, seed: str | None = None, sender: str | None = None) -> dict[str, Any]:
-    return create_account_master(chain_id, sender, seed=seed, policy_version=2)
+    return create_account_master(chain_id, sender, seed=seed, policy_version=2, version=1 if sender else 3)
 
 
 def create_account(
@@ -76,15 +76,13 @@ class _StoredDraft(AccountTransitionDraft):
         self.recovery = account_backup_from_master(master, "recovery")
 
 
-def sign_registration(
-    master: Mapping[str, Any], nonce: int, chi: int, old_key: str | None = None,
-) -> PreparedTransaction:
-    """Register new keys, for an old address with its Ed25519 key."""
+def sign_upgrade(master: Mapping[str, Any], nonce: int, chi: int, old_key: str) -> PreparedTransaction:
+    """Give an old address the new keys, with its Ed25519 key."""
     payload = {
         "chain_id": master["chain_id"],
         "sender": master["sender"],
         "contract": "_accounts",
-        "function": "enroll" if old_key else "create",
+        "function": "enroll",
         "nonce": nonce,
         "chi_supplied": chi,
         "kwargs": {"record": master["record"]},
@@ -92,8 +90,8 @@ def sign_registration(
     return prepare_transaction(_StoredDraft(master).sign(payload, old_key))
 
 
-async def is_registered(client: Any) -> bool:
-    """Whether the network knows the account of `client.wallet`, with these keys."""
+async def has_new_keys(client: Any) -> bool:
+    """Whether the network knows the old address of `client.wallet` with these keys."""
     record = await client.get_state("_accounts", "records", client.wallet.public_key)
     if record is None:
         return False

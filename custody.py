@@ -41,6 +41,7 @@ async def verify_hybrid_wallet(client, wallet):
     await require_synced(client, wallet.chain_id)
     policy = await client.get_state("_accounts", "policy")
     record = await client.get_state("_accounts", "records", wallet.public_key)
-    if record is None:
-        raise RuntimeError("Hybrid custody requires a registered account")
-    return wallet.with_committed_policy(policy, record)
+    wallet = wallet.with_committed_policy(policy, record)
+    if record is None and not wallet.opens:
+        raise RuntimeError("The network has no account record of this address")
+    return wallet.for_record(record)

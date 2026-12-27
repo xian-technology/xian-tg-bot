@@ -86,7 +86,6 @@ Prefer the file, outside the bot directory, with mode `0600`.
 | `TG_TOKEN` | bot token from Telegram |
 | `XIAN_BOT_WALLET_KEY` | required: 32 random bytes as 64 hex characters, which encrypt the stored wallets |
 | `XIAN_BOT_FAUCET_PRIVKEY` | optional: wallet that pays `/testnet claim`; without it, claims are refused |
-| `XIAN_BOT_OPERATOR_ACTIVE_BACKUP_FILE`, `XIAN_BOT_OPERATOR_BACKUP_PASSWORD` | on a strict network: the account that [pays for the accounts of users](docs/OPERATIONS.md#accounts-on-a-strict-network) |
 | `XIAN_BOT_ACTIVE_BACKUP_DIR`, `XIAN_BOT_BACKUP_PASSWORD` | optional: sign with [accounts that you prepared](docs/OPERATIONS.md#accounts-you-prepared) |
 | `LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING` or `ERROR` |
 | `LOG_INTO_FILE` | also write `log/bot.log` |
@@ -119,9 +118,9 @@ Each plugin may have its own settings in `plg/<plugin>/cfg/<plugin>.json`, with 
 
 ### Plugins with Special Settings
 
-- **`accounts`** opens the accounts of users on a
-  [strict network](docs/OPERATIONS.md#accounts-on-a-strict-network) and pays for them, within
-  the limits in `plg/accounts/cfg/accounts.json`.
+- **`accounts`** gives the listed
+  [old addresses](docs/OPERATIONS.md#old-addresses) of all users their new keys, before the
+  network closes this upgrade.
 - **`/buy` and `/sell`** trade through the helper contract named in `contract`. When the
   user confirms, the bot quotes the trade and signs a price limit widened by
   `slippage_percent`: `max_input` for a buy, `min_out` for a sell. The trade reverts if the
@@ -189,7 +188,8 @@ confirmed, and logs and their retention.
 - `plg/` — the plugins, one folder each
 - `custody.py`, `credentials.py`, `wallet_crypto.py` — stored wallets, secrets and
   encryption
-- `account_keys.py`, `registration.py` — accounts on a strict network
+- `account_keys.py`, `upgrade.py` — accounts on a strict network, and the upgrade of old
+  addresses
 - `transactions.py`, `dex_trade.py`, `dex_quote.py`, `dex_candles.py` — chain and DEX
   access
 - `kv_store.py` — key-value storage of plugins. Files are UTF-8 JSON (`.kv`), and each write

@@ -1,7 +1,7 @@
 """A strict network in memory: committed state, nonces, a mempool and receipts.
 
 It stands in for the node below the real SDK, so keys, signatures, hashes and amounts are the
-real ones. Its rules were read off a real strict node (see `tests/test_registration.py`).
+real ones.
 """
 
 import asyncio
@@ -11,7 +11,7 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from xian_accounts.hybrid import AccountRecord, account_address
+from xian_accounts.hybrid import COMPACT_TAG, OPENING_TAG, AccountRecord, parse_opening, verify
 from xian_py import transaction as tr
 from xian_py.exception import TransportError, TxTimeoutError
 from xian_runtime_types.encoding import encode_wire
@@ -134,10 +134,10 @@ class Chain:
         if any((p["sender"], p["nonce"]) == (payload["sender"], payload["nonce"]) for p in waiting):
             return {"code": 2, "codespace": "mempool",
                     "log": "a transaction with this sender and nonce is already pending"}
-        reason = self._invalid(payload)
+        reason = self._invalid(prepared, payload)
         return {"code": 1, "log": f"TransactionException: {reason}"} if reason else None
 
-    def _invalid(self, payload: dict) -> str | None:
+    def _invalid(self, prepared: tr.PreparedTransaction, payload: dict) -> str | None:
         sender = payload["sender"]
         if payload["chain_id"] != self.network:
             return "Wrong chain"
@@ -145,20 +145,32 @@ class Chain:
             return "Transaction nonce is invalid"
         if self.balances.get(sender, Decimal(0)) < Decimal(payload["chi_supplied"]) / RATE:
             return "Transaction sender has too few chi for this transaction"
-        if payload["contract"] != "_accounts":
-            return None if sender in self.records or self.policy is None else "Account authorization failed: hybrid account required"
-        return self._invalid_transition(payload)
+        if payload["contract"] == "_accounts":
+            return self._invalid_transition(payload)
+        return None if self.policy is None or self._signed(prepared, sender) else "Account authorization failed"
+
+    def _signed(self, prepared: tr.PreparedTransaction, sender: str) -> bool:
+        """With the keys that the network has, or with first keys that the transaction carries."""
+        raw, known = prepared.submitted_bytes, self.records.get(sender)
+        if raw.startswith(OPENING_TAG):
+            record, signature, body = parse_opening(raw)  # checks that the address follows from the keys
+            return known in (None, record.to_dict()) and verify(record.active, 0, body, signature, role="opening")
+        if known is None or not raw.startswith(COMPACT_TAG):
+            return False
+        document = json.loads(prepared.json_bytes)
+        body = tr.canonical_json(document["payload"]).encode()
+        record = AccountRecord.from_dict(known)
+        return verify(record.active, record.epoch, body, bytes.fromhex(document["metadata"]["auth"]["signature"]))
 
     def _invalid_transition(self, payload: dict) -> str | None:
         assert self.policy is not None
-        sender, record = payload["sender"], payload["kwargs"]["record"]
+        sender = payload["sender"]
         if payload["chi_supplied"] < self.policy["transition_chi"]:
             return "insufficient registry chi budget"
         if sender in self.records:
             return "invalid account transition for current authority"
-        if payload["function"] == "enroll":
-            return None if self.policy.get("enrollment_open") and sender in self.legacy else "legacy enrollment is unavailable"
-        return None if account_address(AccountRecord.from_dict(record)) == sender else "invalid self-certifying account address"
+        open_for = self.policy.get("enrollment_open") and sender in self.legacy
+        return None if open_for else "legacy enrollment is unavailable"
 
     # --- blocks -------------------------------------------------------------------
 
@@ -166,11 +178,13 @@ class Chain:
         pending, self.pending = self.pending, []
         for prepared in pending:
             payload = json.loads(prepared.json_bytes)["payload"]
-            if self._invalid(payload):
+            if self._invalid(prepared, payload):
                 continue  # evicted without a receipt
             sender, kwargs = payload["sender"], payload["kwargs"]
             self.nonces[sender] = payload["nonce"]
             self.balances[sender] -= Decimal(payload["chi_supplied"]) / RATE
+            if prepared.submitted_bytes.startswith(OPENING_TAG):
+                self.records[sender] = parse_opening(prepared.submitted_bytes)[0].to_dict()
             success = True
             if payload["contract"] == "_accounts":
                 self.records[sender] = kwargs["record"]

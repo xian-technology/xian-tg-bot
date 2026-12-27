@@ -29,51 +29,12 @@ Treat that key as public: move any funds to a newly generated faucet key.
 
 ## Accounts on a Strict Network
 
-A strict network takes only post-quantum accounts. An address there can receive
-at once, but it can send only after its keys are registered, which costs 4,096
-chi (8.192 XIAN). The bot does this for its users:
-
-1. Whoever uses the bot or gets a tip has an address. The bot makes its keys
-   offline, so this costs nothing. The master seed is stored in the table
-   `accounts` of `dat/global.db`, encrypted like the wallets.
-2. The first command that spends registers the account. Your operator account
-   pays the fee, and then the command does what the user asked. The user waits
-   about three seconds, once.
-
-### Your Operator Account
-
-Use an account only for this purpose, for example one from
-[`xian-wallet`](https://github.com/xian-technology/xian-wallet-cli). Register it,
-fund it, and store its encrypted **active** backup outside the bot directory.
-Never put its master or recovery backup on the server. Then set:
-
-- `XIAN_BOT_OPERATOR_ACTIVE_BACKUP_FILE`: path of the encrypted active backup
-- `XIAN_BOT_OPERATOR_BACKUP_PASSWORD`, or a file in
-  `XIAN_BOT_OPERATOR_BACKUP_PASSWORD_FILE`: its password
-
-Without them the bot starts, and addresses can receive. Whoever wants to spend
-for the first time hears that you have to finish the setup, and you get a
-message. Each account costs you about 8.9 XIAN: the fee and your transfer.
-
-### Limits
-
-The settings are in `plg/accounts/cfg/accounts.json`:
-
-| Setting | Default | Meaning |
-| --- | --- | --- |
-| `pay` | `true` | `false` pays for nobody; open accounts keep working |
-| `per_day` | `20` | accounts in any 24 hours, for all users together |
-| `reserve` | `50` | XIAN that stay in your operator account |
-| `min_balance` | `1` | XIAN a user must have before you pay |
-
-You pay at most once for a user, and only if the command would work. Nobody can
-take the money out, because an address without a registered account cannot send.
-If a limit is reached, users hear when to try again and keep their funds, and
-you get one message a day. `/accounts` shows you how many accounts you paid for
-and what is left.
-
-A payment is stored before it is sent. If the bot or the node stops in between,
-the next command of the user continues with the same transaction.
+A strict network takes only post-quantum accounts. Whoever uses the bot or gets
+a tip has one. The bot makes its keys offline and stores the master seed in the
+table `accounts` of `dat/global.db`, encrypted like the wallets. The address
+receives at once, and its first transaction carries the public keys, which costs
+the same as any other. Nobody has to register or pay for an account, and you
+have nothing to set up.
 
 ### Old Addresses
 
@@ -93,22 +54,22 @@ A backup without a user's account cannot give access to that address, even with
 the wallet key. Run `/backup` often, and after restoring an older archive tell
 users to check `/address` before they deposit.
 
-Keys belong to one chain ID. If `testnet_node` is another strict network, its
-addresses can receive and claim there, but not send, because your operator account
-does not exist there.
+A user has separate keys on every chain ID. This also counts for `testnet_node` if
+it is another strict network.
 
 ## Accounts You Prepared
 
-Set `XIAN_BOT_ACTIVE_BACKUP_DIR` and `XIAN_BOT_BACKUP_PASSWORD` if you registered
+Set `XIAN_BOT_ACTIVE_BACKUP_DIR` and `XIAN_BOT_BACKUP_PASSWORD` if you made
 accounts for users yourself. Each user needs a row in the table `wallets`, and an
 encrypted active backup named with the lowercase address and `.json`. The bot
-requires a synced node and an account record that matches the backup, so refresh
-the backup after a key rotation. If a file is missing, this user cannot use the
+requires a synced node and refuses a backup if the network has other keys for the
+address, so refresh the backup after a key rotation. If a file is missing, this user cannot use the
 wallet. Users without a row get an account from the bot on a strict network, and
 an error on any other.
 
 The faucet accepts `XIAN_BOT_FAUCET_ACTIVE_BACKUP_FILE` with
-`XIAN_BOT_FAUCET_BACKUP_PASSWORD`. Remove its old signing key then.
+`XIAN_BOT_FAUCET_BACKUP_PASSWORD`. The account may be new; it needs only a balance.
+Remove its old signing key then.
 
 For an old backup without a policy marker, set `XIAN_ACCOUNT_POLICY_VERSION` to
 the confirmed policy of the chain (`1` or `2`). With `2` the bot also refuses a

@@ -30,17 +30,18 @@ import utils as utl
 from account_keys import (
     NEW,
     AccountError,
-    AccountWallet,
     StoredAccount,
+    UserWallet,
     can_keep,
     create_account,
-    is_registered,
+    has_new_keys,
 )
 from config import ConfigError, ConfigManager
 from custody import pinned_strict, require_synced, user_wallet, verify_hybrid_wallet
 from kv_store import KeyValueStore
 from logging_setup import error_context, update_context
 from transactions import confirm_submission
+from upgrade import RefusedError, Upgrade
 
 if TYPE_CHECKING:
     from main import TelegramBot
@@ -61,23 +62,23 @@ class SharedXian(XianAsync):
     the next request starts from the committed nonce, which at most one of
     the lost and the new transaction can use.
 
-    ``open_account`` runs before a user's account signs: the network has to
-    know the account first.
+    ``upgrade`` runs before a user's account signs: an old address needs its
+    new keys first.
     """
 
     def __init__(self, *args: Any, nonce_states: dict[tuple, NonceState],
-                 open_account: Callable[..., Awaitable[None]] | None = None, **kwargs: Any):
+                 upgrade: Callable[..., Awaitable[None]] | None = None, **kwargs: Any):
         super().__init__(*args, **kwargs)
         self._shared_states = nonce_states
-        self._open_account = open_account
+        self._upgrade = upgrade
 
     def _nonce_state(self, chain_id: str | None = None) -> NonceState:
         key = (chain_id or self.chain_id, self.wallet.public_key)
         return self._shared_states.setdefault(key, NonceState())
 
     async def send_tx(self, contract: str, function: str, kwargs: dict, *args: Any, **options: Any) -> TransactionSubmission:
-        if self._open_account and isinstance(self.wallet, AccountWallet):
-            await self._open_account(self, contract, function, kwargs)
+        if self._upgrade and isinstance(self.wallet, UserWallet):
+            await self._upgrade(self, (contract, function, kwargs))
         try:
             return await super().send_tx(contract, function, kwargs, *args, **options)
         except NonceReservationError:
@@ -721,7 +722,7 @@ class TGBFPlugin:
          Primarily used for exceptions but can be used with other inputs too. """
 
         if isinstance(msg, AccountError):
-            return False  # the user's matter; see alert() of the accounts plugin
+            return False  # the user's matter
 
         if isinstance(msg, Exception):
             incident = error_context(msg)
@@ -1049,18 +1050,18 @@ class TGBFPlugin:
             raise RuntimeError("Wallet lookup failed")
         return StoredAccount(chain_id, user_id, *found["data"][0]) if found["data"] else None
 
-    async def _get_account(self, user_id: int, client: XianAsync, old: tuple | None, db_name: str) -> AccountWallet:
+    async def _get_account(self, user_id: int, client: XianAsync, old: tuple | None, db_name: str) -> UserWallet:
         """ The account of a user on a strict network """
 
         cipher = self.tgb.wallet_cipher
         stored = await self._stored_account(user_id, client.chain_id, db_name)
-        if stored and (stored.origin == NEW or (client.chain_id, stored.address) in self.tgb.registered_accounts):
-            return AccountWallet(stored, cipher)
+        if stored and (stored.origin == NEW or (client.chain_id, stored.address) in self.tgb.upgraded_addresses):
+            return UserWallet(stored, cipher)
 
         old_address = await self._kept_address(client, user_id, stored, old)
         if stored is None or old_address is None:
             stored = await self._store_account(create_account(client.chain_id, user_id, cipher, old_address), db_name)
-        return AccountWallet(stored, cipher)
+        return UserWallet(stored, cipher)
 
     async def _kept_address(self, client: XianAsync, user_id: int, stored: StoredAccount | None, old: tuple | None) -> str | None:
         """ The old address of a user if it goes on: it has the keys of the bot already, or the network lists
@@ -1069,7 +1070,7 @@ class TGBFPlugin:
         address = self._old_address(user_id, old) if old else None
         if stored and stored.address != address:
             raise RuntimeError(f"Wallet of user {user_id} does not match its address")
-        record = AccountWallet(stored, self.tgb.wallet_cipher).public_record if stored else None
+        record = UserWallet(stored, self.tgb.wallet_cipher).public_record if stored else None
         return address if address and await can_keep(client, address, record) else None
 
     def _old_address(self, user_id: int, row: tuple) -> str:
@@ -1104,7 +1105,7 @@ class TGBFPlugin:
         xian = SharedXian(
             node, chain_id, wallet, session=await self.tgb.get_xian_session(),
             config=XianClientConfig(vm_profile="xian_vm_v2"), nonce_states=self.tgb.nonce_states,
-            open_account=self._open_account,
+            upgrade=self.upgrade_address,
         )
 
         if chain_id is None:
@@ -1114,19 +1115,42 @@ class TGBFPlugin:
 
         return xian
 
-    async def _open_account(self, client: XianAsync, contract: str, function: str, kwargs: dict) -> None:
-        """ Make sure that the network knows the account that is about to sign this call """
+    async def upgrade_address(self, client: XianAsync, call: tuple[str, str, dict] | None) -> None:
+        """ Make sure that an old address has its new keys before it signs this call, None if the
+        operator upgrades it. Every other account just sends: its first transaction carries the keys """
 
-        key = (client.chain_id, client.wallet.public_key)
-        if key in self.tgb.registered_accounts:
+        account, key = client.wallet.stored, (client.chain_id, client.wallet.public_key)
+        if account.origin == NEW:
             return
-        if await is_registered(client):
-            self.tgb.registered_accounts.add(key)
+        async with self.tgb.upgrade_locks.setdefault(key, asyncio.Lock()):
+            if key in self.tgb.upgraded_addresses:
+                return
+            if not await has_new_keys(client):
+                await self._upgrade_address(client, account, call)
+            self.tgb.upgraded_addresses.add(key)
+
+    async def _upgrade_address(self, client: XianAsync, account: StoredAccount, call: tuple[str, str, dict] | None) -> None:
+        cipher = self.tgb.wallet_cipher
+        wallet = await self.exec_sql_global(await self.get_resource_global("select_wallet.sql"), account.user_id)
+        if not wallet["success"]:
+            raise RuntimeError("Wallet lookup failed")
+        old_key = cipher.decrypt(account.user_id, wallet["data"][0][2])
+        try:
+            await Upgrade(client, call).run(account.master(cipher), old_key, self._tell)
+        except RefusedError as e:
+            await self.notify(html.escape(e.operator_text))
+            raise
+
+    async def _tell(self, text: str) -> None:
+        """ Say a word to whoever sent the command that runs now """
+
+        message = current_message.get(None)
+        if message is None:
             return
-        accounts = self.get_plugin("accounts")
-        if accounts is None:
-            raise AccountError("The operator of this bot has switched off new accounts. Your funds stay at your address.")
-        await accounts.register(client, (contract, function, kwargs))
+        try:
+            await message.reply_text(text)
+        except Exception as e:
+            self.log.bind(**error_context(e), handler='_tell').warning('Message not delivered')
 
     async def confirm_tx(self, client: XianAsync, submission: TransactionSubmission,
                          callback: Callable | None = None) -> tuple[bool | None, Any]:
