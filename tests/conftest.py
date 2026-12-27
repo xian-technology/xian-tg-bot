@@ -36,14 +36,20 @@ async def bot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[
     await bot.close_xian_session()
 
 
+@pytest.fixture(scope="session")
+def operator_account() -> tuple[HybridWallet, str]:
+    operator = HybridWallet(account_backup_from_master(create_account_master(CHAIN_ID, policy_version=2), "active"))
+    return operator, operator.export_active_backup(PASSWORD)
+
+
 @pytest.fixture
 async def world(
-    bot: TelegramBot, chain: Chain, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    operator_account: tuple[HybridWallet, str], bot: TelegramBot, chain: Chain, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> World:
     world = World(bot, chain, tmp_path)
-    operator = HybridWallet(account_backup_from_master(create_account_master(CHAIN_ID, policy_version=2), "active"))
+    operator, backup = operator_account
     world.operator = operator.public_key
-    (tmp_path / "operator.json").write_text(operator.export_active_backup(PASSWORD))
+    (tmp_path / "operator.json").write_text(backup)
     monkeypatch.setenv("XIAN_BOT_OPERATOR_ACTIVE_BACKUP_FILE", str(tmp_path / "operator.json"))
     monkeypatch.setenv("XIAN_BOT_OPERATOR_BACKUP_PASSWORD", PASSWORD)
     monkeypatch.setattr(registration, "WAIT_SECONDS", 0.2)
