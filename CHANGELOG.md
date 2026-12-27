@@ -36,3 +36,5 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-tg-bot/
 - Settings can be saved when the temporary folder is on another file system.
 - Token names from the chain are shown as plain text. A token could place its
   own link in messages of the bot.
+- About one start in forty left some command without an answer until the next
+  restart, because its plugin shared a place with one that reads all messages.

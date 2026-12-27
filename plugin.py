@@ -133,6 +133,9 @@ class TGBFPlugin:
         # All bot handlers for this plugin
         self._handlers: list[tuple[int, BaseHandler]] = []
 
+        # Handler group of this plugin alone, set with its first handler
+        self._group: int | None = None
+
         # All endpoints of this plugin
         self._endpoints: dict[str, Callable] = dict()
         self._scheduled_job_ids: set[str] = set()
@@ -258,7 +261,11 @@ class TGBFPlugin:
             if isinstance(handler, CallbackQueryHandler) and handler.pattern:
                 group = 0
             else:
-                group = abs(hash(self.name)) % 1000 + 1
+                # Only one handler of a group gets an update, so plugins must
+                # not share one with a plugin that reads every message
+                if self._group is None:
+                    self._group = max(self.tgb.bot.handlers, default=0) + 1
+                group = self._group
 
         self.tgb.bot.add_handler(handler, group)
         self.handlers.append((group, handler))

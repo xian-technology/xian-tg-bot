@@ -3,13 +3,15 @@
 import asyncio
 import importlib
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
-from telegram.ext import Application, CallbackQueryHandler, CommandHandler
+from telegram import Chat, Message, Update
+from telegram.ext import Application, CallbackQueryHandler, CommandHandler, MessageHandler, filters
 
 from config import ConfigManager
 from plugin import TGBFPlugin
@@ -72,6 +74,30 @@ async def test_removing_one_alias_keeps_other_aliases_and_their_cleanup(
 
     assert (await bot.disable_plugin(plugin.name))[0]
     assert not bot.bot.handlers
+
+
+async def test_a_plugin_that_reads_every_message_takes_none_from_the_others(
+    bot_plugin: tuple[Any, TGBFPlugin],
+) -> None:
+    # Telegram updates go to one handler of each group.
+    from plg.send.send import Send
+
+    bot, _ = bot_plugin
+    seen: list[int] = []
+    for number in range(1001):
+        plugin = Send(bot)
+        plugin._name = f"reader{number}"
+
+        async def read(_update: Update, _context: Any, number: int = number) -> None:
+            seen.append(number)
+
+        await plugin.add_handler(MessageHandler(filters.ALL, read))
+    bot.bot._initialized = True
+    message = Message(1, datetime.now(UTC), Chat(-1, Chat.GROUP), text="/tip 5")
+
+    await bot.bot.process_update(Update(1, message=message))
+
+    assert sorted(seen) == list(range(1001))
 
 
 async def test_disabling_plugin_cancels_only_its_scheduled_jobs(
