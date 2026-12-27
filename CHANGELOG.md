@@ -20,6 +20,9 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-tg-bot/
   `buybot.json`, `watched_contracts` must name `con_dex`.
 - `manage` does nothing until `thread_id` and `allowed_user_list` are set. Without
   a topic it deleted every message outside topics.
+- `con_multisend` spends from the account that calls it. Before, a contract that a
+  user called could spend what was left of the user's allowance. This counts from
+  your next deployment of the contract; one that is on the chain stays as it is.
 - `admin_tg_id` in `cfg/global.json` is empty, and the bot does not start until
   you set it. The file named a real account, which became administrator of every
   bot whose owner missed the line.

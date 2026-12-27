@@ -5,4 +5,4 @@ def send(addresses: list, amount: decimal, contract: str):
     token = I.import_module(contract)
 
     for address in addresses:
-        token.transfer_from(amount=amount, to=address, main_account=ctx.signer)
+        token.transfer_from(amount=amount, to=address, main_account=ctx.caller)

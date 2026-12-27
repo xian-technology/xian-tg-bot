@@ -131,6 +131,8 @@ Each plugin may have its own settings in `plg/<plugin>/cfg/<plugin>.json`, with 
 - **`manage`** keeps one topic for chosen users and deletes the messages of others there;
   group admins may always write. Set `thread_id` and `allowed_user_list` in
   `plg/manage/cfg/manage.json`. As long as one of them is `null`, it does nothing.
+- **`/rain` and `/bless`** pay through [`con_multisend`](plg/rain/res/con_multisend.py). It
+  spends only from the account that calls it.
 - **`/lottery`** works with [`con_tg_lottery`](plg/lottery/res/con_tg_lottery.py), not with
   the library's `con_lottery`, whose commit and reveal steps it does not implement. Check
   the deployed source and `contract` in `plg/lottery/cfg/lottery.json` before you enable it.
