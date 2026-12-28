@@ -6,6 +6,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-tg-bot/
 
 ## Unreleased
 
+## 0.3.0 - 2026-12-28
+
 ### Added
 
 - On a network that takes only post-quantum accounts, everybody gets an account
