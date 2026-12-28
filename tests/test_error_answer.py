@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import telegram
+from xian_py.exception import TransportError
 
 from plg.error.error import Error
 
@@ -31,3 +32,13 @@ async def test_only_who_asked_the_bot_is_told_of_a_failure(event: telegram.Updat
     calls = event.effective_message.reply_text.await_args_list
     assert len(calls) == answers
     assert all("before you try again" in call.args[0] and "node away" not in call.args[0] for call in calls)
+
+
+async def test_a_node_that_is_away_is_named() -> None:
+    """Commands open the wallet before their own error handling, and the bot may have to ask the node for it."""
+    event = update("/send 1 bob")
+    context = SimpleNamespace(error=TransportError("Cannot connect to host 10.0.0.1:26657"), bot=AsyncMock())
+
+    await Error(SimpleNamespace(cfg=MagicMock())).init_callback(event, context)
+
+    assert event.effective_message.reply_text.await_args.args[0].endswith(" The node did not answer. Try again later.")

@@ -3,10 +3,12 @@ import html
 from telegram import Update
 from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
+from xian_py.exception import TransportError
 
 import constants as con
 from logging_setup import error_context
 from plugin import TGBFPlugin
+from transactions import error_text
 
 
 class Error(TGBFPlugin):
@@ -27,5 +29,7 @@ class Error(TGBFPlugin):
         # Many plugins read all messages, but only a command or a button expects an answer
         if isinstance(update, Update) and update.effective_message:
             if update.callback_query or (update.effective_message.text or '').startswith('/'):
-                await update.effective_message.reply_text(
-                    f"{con.ERROR} Something went wrong. Please check the result before you try again.")
+                # What was sent and lost its answer never ends here, see SharedXian
+                away = isinstance(context.error, TransportError)
+                answer = error_text(context.error) if away else "Something went wrong. Please check the result before you try again."
+                await update.effective_message.reply_text(f"{con.ERROR} {answer}")
