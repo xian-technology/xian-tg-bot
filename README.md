@@ -129,6 +129,9 @@ Each plugin may have its own settings in `plg/<plugin>/cfg/<plugin>.json`, with 
   contract in `name_registry` (`plg/send/cfg/send.json`, by default `con_nameservice`), pays
   the account behind the name at once and shows the name with the full account. If the name
   is free or the registry does not answer, nothing is paid.
+- **`/send`, `/tip`, `/rain`, `/bless` and `/lottery`** match tickers in your token list
+  without regard to case. If two tokens share a ticker, choose the contract from
+  `/tokens list`, for example `/send con_gold 5 alice`. Omitting the token spends XIAN.
 - **`buybot`** posts buys on the DEX. It starts without a chat: send `/buybot start` in
   each group or topic that wants them.
 - **`manage`** keeps one topic for chosen users and deletes the messages of others there;

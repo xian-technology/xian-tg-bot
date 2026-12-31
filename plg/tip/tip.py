@@ -6,7 +6,7 @@ from telegram.ext import CallbackContext, CommandHandler
 import constants as con
 from logging_setup import error_context, transaction_context
 from plugin import TGBFPlugin
-from transactions import can_confirm_submission, error_text, parse_amount
+from transactions import can_confirm_submission, error_text, parse_amount, payment_token
 
 
 class Tip(TGBFPlugin):
@@ -41,49 +41,20 @@ class Tip(TGBFPlugin):
             )
             return
 
-        contract = None
-        ticker = None
-        amount = None
-
         to_user_id = reply.from_user.id
         from_user_id = update.effective_user.id
 
         message = await update.message.reply_text(f"{con.WAIT} Preparing ...")
 
-        # Tipping XIAN
-        if len(context.args) == 1:
-            contract = 'currency'
-            ticker = 'XIAN'
-            amount = context.args[0]
-
-        # Tipping token
-        elif len(context.args) == 2:
+        contract, ticker = "currency", "XIAN"
+        if len(context.args) == 2:
             tokens = await self.get_plugin('tokens').get_tokens(from_user_id)
-
-            # It is a contract
-            if context.args[0].lower().startswith(('con_', 'currency')):
-                for token in tokens:
-                    if token[1] == context.args[0].lower():
-                        contract = token[1]
-                        ticker = token[2]
-                        break
-
-            # It is a ticker
-            else:
-                for token in tokens:
-                    if token[2] == context.args[0].upper():
-                        contract = token[1]
-                        ticker = token[2]
-                        break
-
-            amount = context.args[1]
-
-        if not contract:
-            await message.edit_text(
-                f'{con.ERROR} Unknown contract. Make sure you added this token to '
-                f'your token list first with <code>/tokens add contract_name</code>'
-            )
-            return
+            token = payment_token(tokens, context.args[0])
+            if isinstance(token, str):
+                await message.edit_text(token)
+                return
+            contract, ticker = token
+        amount = context.args[-1]
 
         try:
             # Check if amount is valid

@@ -6,6 +6,12 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-tg-bot/
 
 ## Unreleased
 
+### Fixed
+
+- `/send`, `/tip`, `/rain`, `/bless` and `/lottery` ask for a contract name
+  when several tokens share a ticker. They could spend the first matching
+  token. Tickers saved in lowercase now work for payments too.
+
 ## 0.3.0 - 2026-12-28
 
 ### Added

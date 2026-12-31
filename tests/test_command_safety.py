@@ -142,14 +142,14 @@ async def test_failed_transfer_reason_is_rendered_as_text_not_markup() -> None:
     assert "&lt;a href=&quot;https://phish.example&quot;&gt;" in text
 
 
-@pytest.mark.parametrize("command", ["send", "tip", "rain", "bless"])
-async def test_token_name_from_the_chain_is_rendered_as_text(command: str) -> None:
+async def payment_command(
+    command: str, token: str, tokens: list[tuple[int, str, str, int]],
+) -> tuple[SimpleNamespace, list[str]]:
     from importlib import import_module
 
     cls = getattr(import_module(f"plg.{command}.{command}"), command.capitalize())
     plugin = plugin_instance(cls, command)
-    hostile = '<A HREF="HTTPS://PHISH.EXAMPLE">CLAIM</A>'
-    plugin.get_plugin = lambda name: SimpleNamespace(get_tokens=AsyncMock(return_value=[(1, "con_evil", hostile, 2)]))
+    plugin.get_plugin = lambda name: SimpleNamespace(get_tokens=AsyncMock(return_value=tokens))
     plugin._cfg = config({"user_limit": 2, "contract": "con_multisend", "function": "send"})
     client = SimpleNamespace(
         send=AsyncMock(return_value=submission()), send_tx=AsyncMock(return_value=submission()),
@@ -166,15 +166,46 @@ async def test_token_name_from_the_chain_is_rendered_as_text(command: str) -> No
         from_user=user, reply_text=AsyncMock(return_value=message), reply_to_message=SimpleNamespace(from_user=user),
     ))
     context = SimpleNamespace(
-        args=["con_evil", "1", Wallet("2" * 64).public_key if command == "send" else "1h"][:2 if command == "tip" else 3],
+        args=[token, "1", Wallet("2" * 64).public_key if command == "send" else "1h"][:2 if command == "tip" else 3],
         bot=SimpleNamespace(get_chat=AsyncMock(return_value=user)),
     )
     callback = f"{command}_callback" if command in ("send", "tip") else "rain_callback"
     await inspect.unwrap(getattr(cls, callback))(plugin, update, context)
 
-    texts = [str(call.args[0]) for call in message.edit_text.await_args_list]
+    return client, [str(call.args[0]) for call in message.edit_text.await_args_list]
+
+
+@pytest.mark.parametrize("command", ["send", "tip", "rain", "bless"])
+async def test_token_name_from_the_chain_is_rendered_as_text(command: str) -> None:
+    hostile = '<A HREF="HTTPS://PHISH.EXAMPLE">CLAIM</A>'
+    _, texts = await payment_command(command, "con_evil", [(1, "con_evil", hostile, 2)])
     assert "PHISH.EXAMPLE" in texts[-1]
     assert not [text for text in texts if "<A HREF" in text]
+
+
+@pytest.mark.parametrize("command", ["send", "tip", "rain", "bless"])
+async def test_ambiguous_payments_require_the_contract_name(command: str) -> None:
+    tokens = [(1, "con_first", "ABC", 2), (1, "con_second", "abc", 2)]
+    client, texts = await payment_command(command, "ABC", tokens)
+    client.send.assert_not_awaited()
+    client.send_tx.assert_not_awaited()
+    client.get_approved_amount.assert_not_awaited()
+    assert "contract name" in texts[-1]
+
+    client, _ = await payment_command(command, "con_second", tokens)
+    if command in ("send", "tip"):
+        assert client.send.await_args.kwargs["token"] == "con_second"
+    else:
+        assert client.send_tx.await_args.args[2]["contract"] == "con_second"
+
+
+@pytest.mark.parametrize("command", ["send", "tip", "rain", "bless"])
+async def test_payments_accept_a_saved_lowercase_alias(command: str) -> None:
+    client, _ = await payment_command(command, "ABC", [(1, "con_second", "abc", 2)])
+    if command in ("send", "tip"):
+        client.send.assert_awaited_once()
+    else:
+        client.send_tx.assert_awaited_once()
 
 
 # --- /testnet faucet ------------------------------------------------------
@@ -461,6 +492,27 @@ async def test_lottery_approves_exactly_the_deposit(deposit: str, approved: str)
     await inspect.unwrap(Lottery.lottery_callback)(plugin, update, SimpleNamespace(args=[deposit]))
 
     client.approve.assert_awaited_once_with("con_tg_lottery", token="currency", amount=parse_amount(approved))
+
+
+async def test_lottery_refuses_an_ambiguous_ticker_before_approval() -> None:
+    from plg.lottery.lottery import Lottery
+
+    plugin = plugin_instance(Lottery, "lottery")
+    plugin._cfg = config({"contract": "con_tg_lottery"})
+    tokens = [(1, "con_first", "ABC", 2), (1, "con_second", "abc", 2)]
+    plugin.get_plugin = lambda name: SimpleNamespace(get_tokens=AsyncMock(return_value=tokens))
+    plugin.get_wallet = AsyncMock(return_value=Wallet("1" * 64))
+    client = SimpleNamespace(
+        get_approved_amount=AsyncMock(return_value=0), approve=AsyncMock(return_value=submission()),
+        wait_for_tx=AsyncMock(return_value=receipt(success=False)),
+    )
+    plugin.get_xian = AsyncMock(return_value=client)
+    message = SimpleNamespace(id=5, from_user=SimpleNamespace(id=1), reply_text=AsyncMock())
+    await inspect.unwrap(Lottery.lottery_callback)(
+        plugin, SimpleNamespace(message=message), SimpleNamespace(args=["abc", "5"]),
+    )
+    client.approve.assert_not_awaited()
+    assert "contract name" in message.reply_text.await_args.args[0]
 
 
 # --- result reporting -------------------------------------------------------

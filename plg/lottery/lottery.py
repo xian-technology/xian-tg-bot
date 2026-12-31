@@ -12,7 +12,7 @@ import constants as con
 import utils as utl
 from logging_setup import error_context, transaction_context
 from plugin import TGBFPlugin
-from transactions import can_confirm_submission, error_text, parse_amount
+from transactions import can_confirm_submission, error_text, parse_amount, payment_token
 
 PENDING = "pending_"
 # A deposit that has not reached the contract after a day will not come anymore
@@ -71,25 +71,12 @@ class Lottery(TGBFPlugin):
             if token_or_contract == 'currency' or token_or_contract.startswith('con_'):
                 token_contract = token_or_contract
             else:
-                # It's a ticker, need to find the contract
-                ticker = token_or_contract.upper()
                 tokens = await self.get_plugin('tokens').get_tokens(user_id)
-
-                # Find contract for this ticker
-                found_contract = None
-                for token in tokens:
-                    if token[2].upper() == ticker:
-                        found_contract = token[1]
-                        break
-
-                if not found_contract:
-                    await update.message.reply_text(
-                        f"{con.ERROR} No token contract found for ticker <code>{ticker}</code>. "
-                        f"Please adjust your token list with /tokens"
-                    )
+                token = payment_token(tokens, token_or_contract)
+                if isinstance(token, str):
+                    await update.message.reply_text(token)
                     return
-
-                token_contract = found_contract
+                token_contract, _ = token
 
         # Only amount provided
         elif len(context.args) == 1:

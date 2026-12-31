@@ -8,7 +8,6 @@ receive a share (see :meth:`MultisendPlugin.distribution`).
 from __future__ import annotations
 
 import html
-from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, localcontext
@@ -21,13 +20,15 @@ from xian_runtime_types.decimal import CONTEXT
 import constants as con
 from logging_setup import error_context, transaction_context
 from plugin import SHARED_SENDERS, TGBFPlugin
-from transactions import can_confirm_submission, error_text, parse_amount, split_amount
+from transactions import (
+    can_confirm_submission,
+    error_text,
+    parse_amount,
+    payment_token,
+    split_amount,
+)
 from utils import sqlite_utc
 
-UNKNOWN_CONTRACT = (
-    f'{con.ERROR} Unknown contract. Make sure you added this token to '
-    f'your token list first with <code>/tokens add contract_name</code>'
-)
 TIME_UNITS = {"m": "minutes", "h": "hours"}
 
 
@@ -45,18 +46,6 @@ class Distribution:
     addresses: list[str]
     amount_single: Decimal
     text: str
-
-
-def find_token(tokens: Sequence[Sequence[Any]], name: str) -> tuple[str, str] | None:
-    """(contract, ticker) by contract name (con_*/currency) or by ticker."""
-    if name.lower().startswith(('con_', 'currency')):
-        column, wanted = 1, name.lower()
-    else:
-        column, wanted = 2, name.upper()
-    for token in tokens:
-        if token[column] == wanted:
-            return token[1], token[2]
-    return None
 
 
 def parse_since(text: str, now: datetime) -> datetime | str:
@@ -130,11 +119,11 @@ class MultisendPlugin(TGBFPlugin):
 
     async def _request(self, user_id: int, args: list[str], message: Any) -> Request | None:
         """Parse ``[token] <amount> <time frame>``; None after reporting the problem."""
-        token: tuple[str, str] | None = ('currency', 'XIAN')
+        token: tuple[str, str] | str = ('currency', 'XIAN')
         if len(args) == 3:
-            token = find_token(await self.get_plugin('tokens').get_tokens(user_id), args[0])
-        if token is None:
-            await message.edit_text(UNKNOWN_CONTRACT)
+            token = payment_token(await self.get_plugin('tokens').get_tokens(user_id), args[0])
+        if isinstance(token, str):
+            await message.edit_text(token)
             return None
 
         amount_total = parse_amount_total(args[-2])

@@ -1,5 +1,6 @@
 """Confirm transaction outcomes for bot commands."""
 
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from fractions import Fraction
@@ -11,6 +12,26 @@ from xian_py.exception import TransportError, XianException
 from xian_py.models import TransactionSubmission
 from xian_runtime_types.decimal import canonical_fixed
 from xian_runtime_types.numeric_wire import decode_wire_numbers
+
+import constants as con
+
+
+def payment_token(tokens: Sequence[Sequence[Any]], name: str) -> tuple[str, str] | str:
+    """Resolve one listed token or tell the user how to choose it unambiguously."""
+    contract = name.lower()
+    if contract == "currency" or contract.startswith("con_"):
+        matches = [token for token in tokens if token[1] == contract]
+    else:
+        symbol = name.upper()
+        matches = [token for token in tokens if token[2].upper() == symbol]
+    if not matches:
+        return (
+            f"{con.ERROR} Unknown contract. Make sure you added this token to "
+            "your token list first with <code>/tokens add contract_name</code>"
+        )
+    if len(matches) > 1:
+        return f"{con.ERROR} Several tokens use this ticker. Use the contract name from /tokens list."
+    return matches[0][1], matches[0][2]
 
 
 def event_subscription() -> dict[str, Any]:
