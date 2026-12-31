@@ -6,9 +6,9 @@ from telegram.ext import CallbackContext, CommandHandler
 from xian_py.wallet import Wallet
 
 import constants as con
-from logging_setup import error_context, transaction_context
+from logging_setup import error_context
 from plugin import TGBFPlugin
-from transactions import can_confirm_submission, error_text, parse_amount, payment_token
+from transactions import send_transfer, transfer_details
 
 # Names are checked before lowercasing: other alphabets have letters that become ASCII ones.
 NAME = re.compile(r'[A-Za-z0-9]{3,32}')
@@ -59,78 +59,48 @@ class Send(TGBFPlugin):
 
         message = await update.message.reply_text(f"{con.WAIT} Preparing ...")
 
-        contract, ticker = "currency", "XIAN"
-        if len(context.args) == 3:
-            tokens = await self.get_plugin('tokens').get_tokens(user_id)
-            token = payment_token(tokens, context.args[0])
-            if isinstance(token, str):
-                await message.edit_text(token)
-                return
-            contract, ticker = token
-        amount, to = context.args[-2:]
-
-        try:
-            # Check if amount is valid
-            amount = parse_amount(amount)
-
-            if amount <= 0:
-                raise ValueError('Amount can not be negative')
-        except:
-            msg = f"{con.ERROR} Amount not valid"
-            await message.edit_text(msg)
+        args = context.args[:-1]
+        tokens = await self.get_plugin('tokens').get_tokens(user_id) if len(args) == 2 else []
+        transfer = transfer_details(args, tokens)
+        if isinstance(transfer, str):
+            await message.edit_text(transfer)
             return
+        contract, ticker, amount = transfer
 
+        target = await self._recipient(xian, context.args[-1], message)
+        if target is None:
+            return
+        to, recipient = target
+        await message.edit_text(f"{con.WAIT} Sending {html.escape(ticker)}{recipient} ...")
+
+        await send_transfer(
+            self, xian, message, to=to, amount=amount, contract=contract,
+            success_text=f"Sent <code>{amount}</code> {html.escape(ticker)}{recipient}",
+        )
+
+    async def _recipient(self, xian, to: str, message) -> tuple[str, str] | None:
+        """Resolve the destination and the text the sender will see together."""
         recipient = ''
         # Neither an address nor a contract: it can only be a name
         if not Wallet.is_valid_key(to) and not to.startswith('con_'):
             if not NAME.fullmatch(to):
                 await message.edit_text(f"{con.ERROR} Not a valid address, contract or name!")
-                return
+                return None
 
             name = to.lower()
             try:
                 to = await self.resolve_name(xian, name)
             except LookupError:
                 await message.edit_text(f"{con.ERROR} The name {name} could not be looked up. Try again later.")
-                return
+                return None
 
             if to is None:
                 await message.edit_text(f"{con.ERROR} Nobody has the name {name}!")
-                return
+                return None
 
             recipient = f" to {name} (<code>{to}</code>)"
 
         if to.startswith('con_') and not await xian.get_contract_source(to):
             await message.edit_text(f"{con.ERROR} Contract doesn't exist!")
-            return
-
-        await message.edit_text(f"{con.WAIT} Sending {html.escape(ticker)}{recipient} ...")
-
-        try:
-            # Send token
-            send = await xian.send(amount, to, token=contract)
-            self.log.bind(**transaction_context(send)).debug("Transaction response received")
-        except Exception as e:
-            self.log.bind(**error_context(e), handler='send_callback').error('Send callback failed')
-            await self.notify(e)
-            await message.edit_text(f"{con.ERROR} {html.escape(error_text(e))}")
-            return
-
-        tx_hash = send.tx_hash
-
-        if can_confirm_submission(send):
-            async def tx_result(success: str, result: str):
-                if success:
-                    explorer_url = self.cfg_global.get('xian', 'explorer')
-                    link = f'<a href="{explorer_url}/tx/{tx_hash}">View Transaction</a>'
-
-                    await message.edit_text(
-                        f"{con.MONEY} Sent <code>{amount}</code> {html.escape(ticker)}{recipient}\n{link}",
-                        disable_web_page_preview=True
-                    )
-                else:
-                    await message.edit_text(f"{con.STOP} {html.escape(str(result))}")
-
-            await self.confirm_tx(xian, send, tx_result)
-        else:
-            await message.edit_text(f"{con.STOP} {html.escape(str(send.message))}")
+            return None
+        return to, recipient

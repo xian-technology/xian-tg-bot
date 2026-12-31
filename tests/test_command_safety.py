@@ -113,6 +113,7 @@ async def test_send_pays_the_account_behind_a_name_and_shows_it(account: str) ->
     client, message = await send_with({"status": 0, "result": account}, "1", "Alice")
     client.simulate.assert_awaited_once_with("con_nameservice", "resolve", {"name": "alice"})
     assert client.send.await_args.args[1] == account
+    assert message.edit_text.await_args.kwargs["disable_web_page_preview"] is True
     for shown in message.edit_text.call_args_list:
         assert f"alice (<code>{account}</code>)" in shown.args[0]
 
@@ -144,6 +145,8 @@ async def test_failed_transfer_reason_is_rendered_as_text_not_markup() -> None:
 
 async def payment_command(
     command: str, token: str, tokens: list[tuple[int, str, str, int]],
+    amount: str = "1",
+    outcome: TransactionSubmission | Exception | None = None,
 ) -> tuple[SimpleNamespace, list[str]]:
     from importlib import import_module
 
@@ -152,7 +155,7 @@ async def payment_command(
     plugin.get_plugin = lambda name: SimpleNamespace(get_tokens=AsyncMock(return_value=tokens))
     plugin._cfg = config({"user_limit": 2, "contract": "con_multisend", "function": "send"})
     client = SimpleNamespace(
-        send=AsyncMock(return_value=submission()), send_tx=AsyncMock(return_value=submission()),
+        send=AsyncMock(side_effect=[outcome or submission()]), send_tx=AsyncMock(return_value=submission()),
         get_approved_amount=AsyncMock(return_value=1000), wait_for_tx=AsyncMock(return_value=receipt()),
     )
     plugin.get_wallet = AsyncMock(return_value=Wallet("1" * 64))
@@ -166,7 +169,7 @@ async def payment_command(
         from_user=user, reply_text=AsyncMock(return_value=message), reply_to_message=SimpleNamespace(from_user=user),
     ))
     context = SimpleNamespace(
-        args=[token, "1", Wallet("2" * 64).public_key if command == "send" else "1h"][:2 if command == "tip" else 3],
+        args=[token, amount, Wallet("2" * 64).public_key if command == "send" else "1h"][:2 if command == "tip" else 3],
         bot=SimpleNamespace(get_chat=AsyncMock(return_value=user)),
     )
     callback = f"{command}_callback" if command in ("send", "tip") else "rain_callback"
@@ -206,6 +209,32 @@ async def test_payments_accept_a_saved_lowercase_alias(command: str) -> None:
         client.send.assert_awaited_once()
     else:
         client.send_tx.assert_awaited_once()
+
+
+@pytest.mark.parametrize("command", ["send", "tip"])
+@pytest.mark.parametrize("amount", ["0", "-1", "invalid", "0.0000000000000000000000000000001"])
+async def test_invalid_payments_refuse_the_amount(command: str, amount: str) -> None:
+    client, texts = await payment_command(command, "ABC", [(1, "con_gold", "ABC", 2)], amount)
+    client.send.assert_not_awaited()
+    assert "Amount not valid" in texts[-1]
+
+
+@pytest.mark.parametrize("command", ["send", "tip"])
+async def test_rejected_payment_reports_the_reason_without_waiting(command: str) -> None:
+    rejected = TransactionSubmission.from_dict({
+        "submitted": True, "admission": "rejected", "message": "amount < minimum", "tx_hash": "ABC",
+    })
+    client, texts = await payment_command(command, "ABC", [(1, "con_gold", "ABC", 2)], outcome=rejected)
+    client.wait_for_tx.assert_not_awaited()
+    assert "amount &lt; minimum" in texts[-1]
+
+
+@pytest.mark.parametrize("command", ["send", "tip"])
+async def test_payment_error_is_shown_once_without_resubmission(command: str) -> None:
+    client, texts = await payment_command(command, "ABC", [(1, "con_gold", "ABC", 2)], outcome=ValueError("no <fee>"))
+    client.send.assert_awaited_once()
+    client.wait_for_tx.assert_not_awaited()
+    assert "no &lt;fee&gt;" in texts[-1]
 
 
 # --- /testnet faucet ------------------------------------------------------
@@ -301,7 +330,8 @@ async def test_rain_skips_the_identity_of_forwarded_channel_posts() -> None:
     assert await plugin._active_users(5, datetime.now(UTC), 1, edited_message()) == [(3, "b")]
 
 
-async def test_tip_refuses_a_bot_that_could_never_spend_it() -> None:
+@pytest.mark.parametrize("recipient", [None, SimpleNamespace(id=9, is_bot=True, first_name="Group")])
+async def test_tip_requires_a_reply_from_a_real_user(recipient: Any) -> None:
     from plg.tip.tip import Tip
 
     plugin = plugin_instance(Tip, "tip")
@@ -311,7 +341,7 @@ async def test_tip_refuses_a_bot_that_could_never_spend_it() -> None:
     reply = AsyncMock(return_value=edited_message())
     update = SimpleNamespace(effective_user=SimpleNamespace(id=1), message=SimpleNamespace(
         reply_text=reply,
-        reply_to_message=SimpleNamespace(from_user=SimpleNamespace(id=9, is_bot=True, first_name="Group")),
+        reply_to_message=SimpleNamespace(from_user=recipient),
     ))
     await inspect.unwrap(Tip.tip_callback)(plugin, update, SimpleNamespace(args=["5"]))
     client.send.assert_not_awaited()
@@ -494,12 +524,25 @@ async def test_lottery_approves_exactly_the_deposit(deposit: str, approved: str)
     client.approve.assert_awaited_once_with("con_tg_lottery", token="currency", amount=parse_amount(approved))
 
 
-async def test_lottery_refuses_an_ambiguous_ticker_before_approval() -> None:
+@pytest.mark.parametrize(
+    ("args", "expected_contract"),
+    [
+        (["abc", "5"], None),
+        (["missing", "5"], None),
+        (["con_second", "5"], "con_second"),
+        (["con_unlisted", "5"], "con_unlisted"),
+        (["con_unlisted", "0"], None),
+        (["XYZ", "3"], "con_third"),
+    ],
+)
+async def test_lottery_approves_only_an_unambiguous_deposit(
+    args: list[str], expected_contract: str | None,
+) -> None:
     from plg.lottery.lottery import Lottery
 
     plugin = plugin_instance(Lottery, "lottery")
     plugin._cfg = config({"contract": "con_tg_lottery"})
-    tokens = [(1, "con_first", "ABC", 2), (1, "con_second", "abc", 2)]
+    tokens = [(1, "con_first", "ABC", 2), (1, "con_second", "abc", 2), (1, "con_third", "xyz", 2)]
     plugin.get_plugin = lambda name: SimpleNamespace(get_tokens=AsyncMock(return_value=tokens))
     plugin.get_wallet = AsyncMock(return_value=Wallet("1" * 64))
     client = SimpleNamespace(
@@ -509,10 +552,14 @@ async def test_lottery_refuses_an_ambiguous_ticker_before_approval() -> None:
     plugin.get_xian = AsyncMock(return_value=client)
     message = SimpleNamespace(id=5, from_user=SimpleNamespace(id=1), reply_text=AsyncMock())
     await inspect.unwrap(Lottery.lottery_callback)(
-        plugin, SimpleNamespace(message=message), SimpleNamespace(args=["abc", "5"]),
+        plugin, SimpleNamespace(message=message), SimpleNamespace(args=args),
     )
-    client.approve.assert_not_awaited()
-    assert "contract name" in message.reply_text.await_args.args[0]
+    if expected_contract is None:
+        client.approve.assert_not_awaited()
+        if args[0] == "abc":
+            assert "contract name" in message.reply_text.await_args.args[0]
+    else:
+        assert client.approve.await_args.kwargs["token"] == expected_contract
 
 
 # --- result reporting -------------------------------------------------------

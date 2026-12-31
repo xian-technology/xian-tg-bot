@@ -1,10 +1,11 @@
 """Confirm transaction outcomes for bot commands."""
 
+import html
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from fractions import Fraction
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import aiohttp
 from xian_py import XianAsync
@@ -14,12 +15,22 @@ from xian_runtime_types.decimal import canonical_fixed
 from xian_runtime_types.numeric_wire import decode_wire_numbers
 
 import constants as con
+from logging_setup import error_context, transaction_context
+
+if TYPE_CHECKING:
+    from telegram import Message
+
+    from plugin import TGBFPlugin
+
+
+def is_payment_contract(name: str) -> bool:
+    return name == "currency" or name.startswith("con_")
 
 
 def payment_token(tokens: Sequence[Sequence[Any]], name: str) -> tuple[str, str] | str:
     """Resolve one listed token or tell the user how to choose it unambiguously."""
     contract = name.lower()
-    if contract == "currency" or contract.startswith("con_"):
+    if is_payment_contract(contract):
         matches = [token for token in tokens if token[1] == contract]
     else:
         symbol = name.upper()
@@ -46,6 +57,22 @@ def event_subscription() -> dict[str, Any]:
 
 def parse_amount(text: str | int) -> Decimal:
     return Decimal(canonical_fixed(text))
+
+
+def transfer_details(
+    args: Sequence[str], tokens: Sequence[Sequence[Any]],
+) -> tuple[str, str, Decimal] | str:
+    """Parse [token] amount for a send or tip, or return the refusal message."""
+    token = payment_token(tokens, args[0]) if len(args) == 2 else ("currency", "XIAN")
+    if isinstance(token, str):
+        return token
+    try:
+        amount = parse_amount(args[-1])
+    except (ValueError, TypeError, ArithmeticError):
+        amount = None
+    if amount is None or amount <= 0:
+        return f"{con.ERROR} Amount not valid"
+    return token[0], token[1], amount
 
 
 def encode_trade_amount(amount: Decimal) -> bytes:
@@ -119,3 +146,31 @@ async def confirm_submission(
         )
     result = (receipt.execution or {}).get("result", receipt.message)
     return receipt.success, " " if result is None or result == "None" else result
+
+
+async def send_transfer(
+    plugin: TGBFPlugin, client: XianAsync, message: Message, *,
+    to: str, amount: Decimal, contract: str, success_text: str,
+) -> None:
+    """Send once and show the payment only after a successful receipt."""
+    try:
+        sent = await client.send(amount, to, token=contract)
+        plugin.log.bind(**transaction_context(sent)).debug("Transaction response received")
+    except Exception as exc:
+        plugin.log.bind(**error_context(exc), handler=f"{plugin.name}_callback").error("Transfer failed")
+        await plugin.notify(exc)
+        await message.edit_text(f"{con.ERROR} {html.escape(error_text(exc))}")
+        return
+    if not can_confirm_submission(sent):
+        await message.edit_text(f"{con.STOP} {html.escape(str(sent.message))}")
+        return
+
+    async def report(success: bool | None, result: Any) -> None:
+        if not success:
+            await message.edit_text(f"{con.STOP} {html.escape(str(result))}")
+            return
+        explorer = plugin.cfg_global.get("xian", "explorer")
+        link = f'<a href="{explorer}/tx/{sent.tx_hash}">View Transaction</a>'
+        await message.edit_text(f"{con.MONEY} {success_text}\n{link}", disable_web_page_preview=True)
+
+    await plugin.confirm_tx(client, sent, report)

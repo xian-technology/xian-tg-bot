@@ -8,6 +8,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-tg-bot/
 
 ### Fixed
 
+- `/tip` explains when a replied-to message has no user to pay. It used to
+  stop with an error.
 - `/send`, `/tip`, `/rain`, `/bless` and `/lottery` ask for a contract name
   when several tokens share a ticker. They could spend the first matching
   token. Tickers saved in lowercase now work for payments too.

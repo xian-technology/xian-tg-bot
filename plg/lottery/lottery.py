@@ -3,6 +3,7 @@ import html
 import os
 import re
 import time
+from decimal import Decimal
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Message, Update
 from telegram.ext import CallbackContext, CallbackQueryHandler, CommandHandler
@@ -12,7 +13,13 @@ import constants as con
 import utils as utl
 from logging_setup import error_context, transaction_context
 from plugin import TGBFPlugin
-from transactions import can_confirm_submission, error_text, parse_amount, payment_token
+from transactions import (
+    can_confirm_submission,
+    error_text,
+    is_payment_contract,
+    parse_amount,
+    payment_token,
+)
 
 PENDING = "pending_"
 # A deposit that has not reached the contract after a day will not come anymore
@@ -58,91 +65,24 @@ class Lottery(TGBFPlugin):
             return
 
         lottery_contract = self.cfg.get("contract")
-        lottery_id = update.message.id
-        token_contract = ""
-        amount = 0
-
-        # Contract/ticker and amount provided
-        if len(context.args) == 2:
-            token_or_contract = context.args[0]
-            amount = context.args[1]
-
-            # Check if it's a contract (starts with 'con_' or is 'currency')
-            if token_or_contract == 'currency' or token_or_contract.startswith('con_'):
-                token_contract = token_or_contract
-            else:
-                tokens = await self.get_plugin('tokens').get_tokens(user_id)
-                token = payment_token(tokens, token_or_contract)
-                if isinstance(token, str):
-                    await update.message.reply_text(token)
-                    return
-                token_contract, _ = token
-
-        # Only amount provided
-        elif len(context.args) == 1:
-            token_contract = 'currency'
-            amount = context.args[0]
-
-        # Validate contract (should always be valid now)
-        if token_contract != 'currency' and not token_contract.startswith('con_'):
-            await update.message.reply_text(
-                f"{con.ERROR} Contract needs to be 'currency' or start with 'con_'"
-            )
+        deposit = await self._deposit(update.message, context.args)
+        if deposit is None:
+            return
+        token_contract, amount = deposit
+        if not await self._approve_deposit(update.message, xian, lottery_contract, token_contract, amount):
             return
 
-        # Validate amount
-        try:
-            amount = parse_amount(amount)
+        await self._start(update.message, xian, wallet.public_key, lottery_contract, token_contract, amount)
 
-            if amount <= 0:
-                raise ValueError('Amount can not be negative')
-
-            if amount == amount.to_integral_value():
-                amount = int(amount)
-        except Exception as e:
-            await update.message.reply_text(
-                f"{con.ERROR} {html.escape(error_text(e))}"
-            )
-            return
-
-        try:
-            approved_amount = await xian.get_approved_amount(lottery_contract, token=token_contract)
-            self.log.debug("Token allowance checked")
-        except Exception as e:
-            self.log.bind(**error_context(e), handler='lottery_callback').error('Lottery callback failed')
-            await self.notify(e)
-            await update.message.reply_text(f"{con.ERROR} {html.escape(error_text(e))}")
-            return
-
-        if approved_amount < amount:
-            try:
-                # Approve exactly the deposit
-                approve = await xian.approve(lottery_contract, token=token_contract, amount=amount)
-                self.log.bind(**transaction_context(approve)).debug("Transaction response received")
-            except Exception as e:
-                self.log.bind(**error_context(e), handler='lottery_callback').error('Lottery callback failed')
-                await self.notify(e)
-                await update.message.reply_text(f"{con.ERROR} {html.escape(error_text(e))}")
-                return
-
-            if can_confirm_submission(approve):
-                try:
-                    success, result = await self.confirm_tx(xian, approve)
-                    if not success:
-                        await update.message.reply_text(f"{con.ERROR} Approval failed: {html.escape(str(result))}")
-                        return
-                except TimeoutError:
-                    await update.message.reply_text(f"{con.ERROR} Approval transaction timeout")
-                    return
-            else:
-                await update.message.reply_text(f"{con.ERROR} {html.escape(str(approve.message))}")
-                return
-
+    async def _start(
+        self, message: Message, xian: XianAsync, creator: str, lottery_contract: str,
+        token_contract: str, amount: int | Decimal,
+    ) -> None:
         ticker = await xian.get_state(token_contract, 'metadata', 'token_symbol')
-        pending_key = await self.remember(update.message, wallet.public_key, amount, ticker or token_contract)
+        pending_key = await self.remember(message, creator, amount, ticker or token_contract)
 
         kwargs = {
-            'lottery_id': lottery_id,
+            'lottery_id': message.id,
             'token_contract': token_contract,
             'total_amount': amount
         }
@@ -154,7 +94,7 @@ class Lottery(TGBFPlugin):
         except Exception as e:
             self.log.bind(**error_context(e), handler='lottery_callback').error('Lottery callback failed')
             await self.notify(e)
-            await update.message.reply_text(f"{con.ERROR} {html.escape(error_text(e))}")
+            await message.reply_text(f"{con.ERROR} {html.escape(error_text(e))}")
             return
 
         success, result = await self.confirm_tx(xian, send)
@@ -164,7 +104,57 @@ class Lottery(TGBFPlugin):
             return
         if success is False:
             await self.kv_del(pending_key)
-        await update.message.reply_text(f"{con.ERROR} {html.escape(str(result))}")
+        await message.reply_text(f"{con.ERROR} {html.escape(str(result))}")
+
+    async def _deposit(self, message: Message, args: list[str]) -> tuple[str, int | Decimal] | None:
+        """Accept explicit contracts even when the creator has no saved ticker."""
+        contract = args[0] if len(args) == 2 else "currency"
+        if not is_payment_contract(contract):
+            tokens = await self.get_plugin("tokens").get_tokens(message.from_user.id)
+            token = payment_token(tokens, contract)
+            if isinstance(token, str):
+                await message.reply_text(token)
+                return None
+            contract, _ = token
+            if not is_payment_contract(contract):
+                await message.reply_text(f"{con.ERROR} Contract needs to be 'currency' or start with 'con_'")
+                return None
+        try:
+            amount = parse_amount(args[-1])
+            if amount <= 0:
+                raise ValueError("Amount can not be negative")
+            return contract, int(amount) if amount == amount.to_integral_value() else amount
+        except (ValueError, TypeError, ArithmeticError) as e:
+            await message.reply_text(f"{con.ERROR} {html.escape(error_text(e))}")
+            return None
+
+    async def _approve_deposit(
+        self, message: Message, xian: XianAsync, lottery: str, token: str, amount: int | Decimal,
+    ) -> bool:
+        try:
+            approved = await xian.get_approved_amount(lottery, token=token)
+            self.log.debug("Token allowance checked")
+            if approved >= amount:
+                return True
+            approval = await xian.approve(lottery, token=token, amount=amount)
+            self.log.bind(**transaction_context(approval)).debug("Transaction response received")
+        except Exception as e:
+            self.log.bind(**error_context(e), handler='lottery_callback').error('Lottery callback failed')
+            await self.notify(e)
+            await message.reply_text(f"{con.ERROR} {html.escape(error_text(e))}")
+            return False
+
+        if not can_confirm_submission(approval):
+            await message.reply_text(f"{con.ERROR} {html.escape(str(approval.message))}")
+            return False
+        try:
+            success, result = await self.confirm_tx(xian, approval)
+        except TimeoutError:
+            await message.reply_text(f"{con.ERROR} Approval transaction timeout")
+            return False
+        if not success:
+            await message.reply_text(f"{con.ERROR} Approval failed: {html.escape(str(result))}")
+        return bool(success)
 
     async def remember(self, message: Message, creator_address: str, amount, token: str) -> str:
         """Note a lottery before its deposit is sent; only its message has the button that ends it."""
