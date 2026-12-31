@@ -149,8 +149,9 @@ async def confirm_submission(
         if receipt is None:
             receipt = await client.wait_for_tx(submission.tx_hash, timeout_seconds=timeout)
     except (TimeoutError, XianException) as exc:
+        # A receipt timeout can include the last HTTP error, including the operator's RPC URL.
         return None, (
-            f"Unable to confirm transaction {submission.tx_hash}: {str(exc) or type(exc).__name__}. "
+            f"Unable to confirm transaction {submission.tx_hash}: {type(exc).__name__}. "
             "It may still complete; check the explorer before retrying."
         )
     result = (receipt.execution or {}).get("result", receipt.message)

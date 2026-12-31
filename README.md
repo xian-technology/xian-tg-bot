@@ -181,7 +181,8 @@ confirmed, and logs and their retention.
 - **One process.** Plugins can serve FastAPI routes through `WebAppWrapper`, beside
   Telegram. Run only one bot per data directory.
 - **Success means finalized.** A transaction command reports success only after a finalized
-  receipt.
+  receipt. If confirmation fails, check the transaction hash in the explorer before
+  trying again. The chat shows the failure type and keeps the node URL private.
 - **No secrets in logs.** Diagnostics never contain keys, tokens or message text.
 
 ## Key Directories

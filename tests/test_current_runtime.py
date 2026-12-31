@@ -2,11 +2,13 @@ import asyncio
 import inspect
 import json
 import os
+import socket
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
+import aiohttp
 import pytest
 from xian_py.models import TransactionAdmission, TransactionReceipt, TransactionSubmission
 from xian_py.wallet import Wallet
@@ -190,9 +192,23 @@ async def test_confirmation_timeout_retains_hash_and_does_not_resubmit() -> None
     client.send.assert_not_awaited()
 
 
+async def test_unreachable_receipt_lookup_does_not_show_the_node_in_chat() -> None:
+    from xian_py import XianAsync
+
+    # Bound but not listening, so only the local receipt lookup can fail.
+    with socket.socket() as unavailable:
+        unavailable.bind(("127.0.0.1", 0))
+        url = f"http://127.0.0.1:{unavailable.getsockname()[1]}"
+        async with XianAsync(url, chain_id="test", timeout=aiohttp.ClientTimeout(sock_connect=0.03)) as client:
+            success, result = await confirm_submission(client, submission(), timeout=0.5)
+    assert success is None
+    assert "ABC123" in result and "check the explorer before retrying" in result
+    assert "127.0.0.1" not in result
+
+
 @pytest.mark.parametrize(
     ("error", "reason"),
-    [(TimeoutError(), "TimeoutError"), (TimeoutError("node slow"), "node slow")],
+    [(TimeoutError(), "TimeoutError"), (TimeoutError("http://node.example/private"), "TimeoutError")],
 )
 async def test_unconfirmed_outcome_names_the_lookup_failure(error: Exception, reason: str) -> None:
     client = SimpleNamespace(wait_for_tx=AsyncMock(side_effect=error))

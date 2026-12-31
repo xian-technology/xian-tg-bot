@@ -8,6 +8,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-tg-bot/
 
 ### Fixed
 
+- A failed receipt lookup no longer shows the operator's RPC URL in chat.
+  The reply keeps the transaction hash so the user can check it before retrying.
 - Token imports and DEX pair discovery stop on a repeated GraphQL cursor
   before processing the same page again.
 - `/tokens` refuses invalid ticker and precision settings. `/balance` still
