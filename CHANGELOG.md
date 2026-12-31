@@ -8,6 +8,9 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-tg-bot/
 
 ### Fixed
 
+- `/tokens` refuses invalid ticker and precision settings. `/balance` still
+  works with a bad saved precision and lists the native currency first
+  even after a ticker change. Tokens without a text symbol are skipped.
 - `/tip` explains when a replied-to message has no user to pay. It used to
   stop with an error.
 - `/send`, `/tip`, `/rain`, `/bless` and `/lottery` ask for a contract name

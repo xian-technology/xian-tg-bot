@@ -3,11 +3,13 @@ from collections.abc import AsyncIterator
 
 from telegram import Update
 from telegram.ext import CallbackContext, CommandHandler
+from xian_runtime_types.decimal import MAX_LOWER_PRECISION
 
 import constants as con
 from graphql_paging import connection_nodes
 from logging_setup import error_context
 from plugin import TGBFPlugin
+from transactions import display_decimals, is_payment_contract
 
 
 class Tokens(TGBFPlugin):
@@ -33,252 +35,112 @@ class Tokens(TGBFPlugin):
         if not update.message:
             return
 
-        # No arguments
-        if len(context.args) == 0:
+        if len(context.args) not in (1, 2):
             await update.message.reply_text(await self.get_info())
             return
 
         user_id = update.message.from_user.id
         tokens = await self.get_tokens(user_id)
-
-        # Check if contract name is saved
-        async def is_contract_present(name: str):
-            for token in tokens:
-                if token[1] == name:
-                    return True
-            return False
-
-        # One argument
-        if len(context.args) == 1:
-
-            # List all tokens
-            if context.args[0].lower() == 'list':
-                msg = ""
-
-                for token in tokens:
-                    msg += (f'<code>'
-                            f'Ticker  : {html.escape(token[2].upper())}\n'
-                            f'Contract: {html.escape(token[1])}\n'
-                            f'Decimals: {token[3]}\n\n'
-                            f'</code>')
-                if msg:
-                    await update.message.reply_text(msg)
-                else:
-                    await update.message.reply_text(
-                        f'{con.INFO} Your token list is empty. '
-                        f'You can add tokens with <code>/tokens contract_name</code>'
-                    )
-                return
-
-            # Add all tokens
-            elif context.args[0].lower() == 'add-all':
-                sql_insert = await self.get_resource("insert_token.sql")
-                decimals = self.cfg.get('default_decimals')
-
-                tokens = await self.get_tokens(user_id)
-                existing = [token[1] for token in tokens]
-                xian = await self.get_xian()
-
-                txt = (f"{con.WAIT} Adding all tokens. This will take a while. "
-                       f"You will get a message when it's done.")
-                await update.message.reply_text(txt)
-
-                async for contract in self._catalog_contracts():
-                    if contract in existing:
-                        continue
-
-                    try:
-                        ticker = await xian.get_state(
-                            contract,
-                            'metadata',
-                            'token_symbol'
-                        )
-                    except Exception as e:
-                        self.log.bind(**error_context(e), handler='tokens_callback').error('Tokens callback failed')
-                        await self.notify(e)
-                        return
-
-                    if not contract or not ticker:
-                        continue
-
-                    try:
-                        await self.exec_sql(
-                            sql_insert,
-                            user_id,
-                            contract,
-                            ticker.upper(),
-                            decimals
-                        )
-                    except Exception as e:
-                        self.log.bind(**error_context(e), handler='tokens_callback').debug('Tokens callback failed')
-                        self.log.bind(**error_context(e), handler='tokens_callback').error('Tokens callback failed')
-                await update.message.reply_text(f"{con.STARS} All tokens added!")
-                return
-
-            # Add recommended tokens
-            elif context.args[0].lower() == 'add-core':
-                txt = f"{con.WAIT} Adding tokens. This will take a while..."
-                await update.message.reply_text(txt)
-
-                core_tokens = self.cfg.get('core_tokens')
-
-                tokens = await self.get_tokens(user_id)
-                existing = [token[1] for token in tokens]
-
-                sql_insert = await self.get_resource("insert_token.sql")
-                decimals = self.cfg.get('default_decimals')
-
-                xian = await self.get_xian()
-
-                for token in core_tokens:
-                    if token in existing:
-                        continue
-
-                    try:
-                        ticker = await xian.get_state(
-                            token,
-                            'metadata',
-                            'token_symbol'
-                        )
-                    except Exception as e:
-                        self.log.bind(**error_context(e), handler='tokens_callback').error('Tokens callback failed')
-                        await self.notify(e)
-                        return
-
-                    try:
-                        await self.exec_sql(
-                            sql_insert,
-                            user_id,
-                            token,
-                            ticker.upper(),
-                            decimals
-                        )
-                    except Exception as e:
-                        self.log.bind(**error_context(e), handler='tokens_callback').error('Tokens callback failed')
-                        await self.notify(e)
-
-                msg = f"{con.DONE} Added recommended tokens"
-                await update.message.reply_text(msg)
-                return
-
-            # Remove all tokens
-            elif context.args[0].lower() == 'remove-all':
-                remove_all_query = await self.get_resource("delete_all_tokens.sql")
-                await self.exec_sql(remove_all_query, user_id)
-                await update.message.reply_text(f"{con.STARS} All tokens removed!")
-                return
-
-            else:
-                await update.message.reply_text(await self.get_info())
-                return
-
-        # Two arguments
+        existing = {row[1] for row in tokens}
+        command = context.args[0].lower()
         if len(context.args) == 2:
-            lvl1 = context.args[0].lower()  # Sub-Command
-            lvl2 = context.args[1].lower()  # Contract Name
-
-            # Add token
-            if lvl1 == 'add':
-                if not lvl2.startswith(('con_', 'currency')):
-                    msg = f"{con.ERROR} Not a valid contract name!"
-                    await update.message.reply_text(msg)
-                    return
-
-                if await is_contract_present(lvl2):
-                    msg = f"{con.ERROR} Contract already added!"
-                    await update.message.reply_text(msg)
-                    return
-
-                xian = await self.get_xian()
-
-                if lvl2 == 'currency':
-                    ticker = 'XIAN'
-                else:
-                    ticker = await xian.get_state(
-                        lvl2,
-                        'metadata',
-                        'token_symbol'
-                    )
-
-                if not ticker:
-                    msg = f"{con.ERROR} Unknown contract!"
-                    await update.message.reply_text(msg)
-                    return
-
-                # Insert token into DB
-                sql_insert = await self.get_resource("insert_token.sql")
-                decimals = self.cfg.get('default_decimals')
-                await self.exec_sql(sql_insert, user_id, lvl2, ticker.upper(), decimals)
-                await update.message.reply_text(f"{con.STARS} Token contract added!")
-                return
-
-            # Remove token
-            if lvl1 == 'remove':
-                if not lvl2.startswith(('con_', 'currency')):
-                    msg = f"{con.ERROR} Not a valid contract name!"
-                    await update.message.reply_text(msg)
-                    return
-
-                if not await is_contract_present(lvl2):
-                    msg = f"{con.ERROR} Contract is unknown!"
-                    await update.message.reply_text(msg)
-                    return
-
-                # Delete token from DB
-                sql_delete = await self.get_resource("delete_token.sql")
-                await self.exec_sql(sql_delete,user_id, lvl2)
-                await update.message.reply_text(f"{con.STARS} Token contract removed!")
-                return
-
-            # Decimal places
-            if lvl1 == 'decimals':
-                if ':' in lvl2:
-                    if not await is_contract_present(lvl2.split(':')[0]):
-                        msg = f"{con.ERROR} Contract is unknown!"
-                        await update.message.reply_text(msg)
-                        return
-
-                    try:
-                        contract, decimals = lvl2.split(':')
-                        int(decimals)
-                    except:
-                        await update.message.reply_text(f"{con.ERROR} Wrong data!")
-                        return
-
-                    # Update decimal places of a contract
-                    sql_update_dec = await self.get_resource("update_decimals.sql")
-                    await self.exec_sql(sql_update_dec, int(decimals), user_id, contract)
-                    await update.message.reply_text(f"{con.STARS} Decimals updated!")
-                    return
-
-            if lvl1 == 'ticker':
-                if ':' in lvl2:
-                    if not await is_contract_present(lvl2.split(':')[0]):
-                        msg = f"{con.ERROR} Contract is unknown!"
-                        await update.message.reply_text(msg)
-                        return
-
-                    contract, ticker = lvl2.split(':')
-
-                    if not ticker:
-                        msg = f"{con.ERROR} Invalid ticker!"
-                        await update.message.reply_text(msg)
-                        return
-
-                    # Update ticker of a contract
-                    sql_update_tic = await self.get_resource("update_ticker.sql")
-                    await self.exec_sql(sql_update_tic, ticker, user_id, contract)
-                    await update.message.reply_text(f"{con.STARS} Ticker updated!")
-                    return
-
-                else:
-                    await update.message.reply_text(await self.get_info())
-
-            else:
-                await update.message.reply_text(await self.get_info())
-
+            text = await self._edit_token(user_id, existing, command, context.args[1].lower())
+        elif command == 'list':
+            text = self._format_list(tokens)
+        elif command in ('add-all', 'add-core'):
+            await self._add_group(update.message, user_id, existing, command)
+            return
+        elif command == 'remove-all':
+            sql = await self.get_resource("delete_all_tokens.sql")
+            await self.exec_sql(sql, user_id)
+            text = f"{con.STARS} All tokens removed!"
         else:
-            await update.message.reply_text(await self.get_info())
+            text = await self.get_info()
+        await update.message.reply_text(text)
+
+    @staticmethod
+    def _format_list(tokens: list) -> str:
+        return "".join(
+            f'<code>Ticker  : {html.escape(row[2].upper())}\n'
+            f'Contract: {html.escape(row[1])}\n'
+            f'Decimals: {row[3]}\n\n</code>'
+            for row in tokens
+        ) or f'{con.INFO} Your token list is empty. Add a token with <code>/tokens add contract_name</code>'
+
+    async def _group_contracts(self, command: str) -> AsyncIterator[str]:
+        if command == 'add-all':
+            async for contract in self._catalog_contracts():
+                yield contract
+        else:
+            for contract in self.cfg.get('core_tokens'):
+                yield contract
+
+    async def _insert_token(self, xian, user_id: int, contract: str, sql: str) -> bool:
+        ticker = await xian.get_state(contract, 'metadata', 'token_symbol')
+        if not isinstance(ticker, str) or not ticker:
+            return False
+        decimals = self.cfg.get('default_decimals')
+        result = await self.exec_sql(sql, user_id, contract, ticker.upper(), decimals)
+        return result['success']
+
+    async def _add_group(self, message, user_id: int, existing: set[str], command: str):
+        all_tokens = command == 'add-all'
+        wait = ("Adding all tokens. This will take a while. You will get a message when it's done."
+                if all_tokens else "Adding tokens. This will take a while...")
+        await message.reply_text(f"{con.WAIT} {wait}")
+        sql = await self.get_resource("insert_token.sql")
+        xian = await self.get_xian()
+        async for contract in self._group_contracts(command):
+            if not contract or contract in existing:
+                continue
+            try:
+                if await self._insert_token(xian, user_id, contract, sql):
+                    existing.add(contract)
+            except Exception as e:
+                self.log.bind(**error_context(e), handler='tokens_callback').error('Tokens callback failed')
+                await self.notify(e)
+                return
+        done = f"{con.STARS} All tokens added!" if all_tokens else f"{con.DONE} Added recommended tokens"
+        await message.reply_text(done)
+
+    async def _edit_token(self, user_id: int, existing: set[str], command: str, argument: str) -> str:
+        if command in ('decimals', 'ticker'):
+            return await self._update_display(user_id, existing, command, argument)
+        if command not in ('add', 'remove'):
+            return await self.get_info()
+        if command == 'remove':
+            if argument not in existing:
+                return f"{con.ERROR} Contract is unknown!"
+            await self.exec_sql(await self.get_resource("delete_token.sql"), user_id, argument)
+            return f"{con.STARS} Token contract removed!"
+        if not is_payment_contract(argument):
+            return f"{con.ERROR} Not a valid contract name!"
+        if argument in existing:
+            return f"{con.ERROR} Contract already added!"
+        sql = await self.get_resource("insert_token.sql")
+        if not await self._insert_token(await self.get_xian(), user_id, argument, sql):
+            return f"{con.ERROR} Unknown contract!"
+        return f"{con.STARS} Token contract added!"
+
+    async def _update_display(self, user_id: int, existing: set[str], setting: str, argument: str) -> str:
+        contract, separator, value = argument.partition(':')
+        if not separator:
+            return await self.get_info()
+        if contract not in existing:
+            return f"{con.ERROR} Contract is unknown!"
+        if setting == 'decimals':
+            places = display_decimals(value)
+            if places is None:
+                return f"{con.ERROR} Choose between 0 and {MAX_LOWER_PRECISION} decimal places."
+            sql = await self.get_resource("update_decimals.sql")
+            await self.exec_sql(sql, places, user_id, contract)
+            return f"{con.STARS} Decimals updated!"
+
+        if not value or ':' in value:
+            return f"{con.ERROR} Invalid ticker!"
+        sql = await self.get_resource("update_ticker.sql")
+        await self.exec_sql(sql, value, user_id, contract)
+        return f"{con.STARS} Ticker updated!"
 
     # Check if 'currency' is in the token list and if not, add it
     async def check_and_insert_currency(self, user_id: int):

@@ -11,7 +11,7 @@ import aiohttp
 from xian_py import XianAsync
 from xian_py.exception import TransportError, XianException
 from xian_py.models import TransactionSubmission
-from xian_runtime_types.decimal import canonical_fixed
+from xian_runtime_types.decimal import MAX_LOWER_PRECISION, canonical_fixed
 from xian_runtime_types.numeric_wire import decode_wire_numbers
 
 import constants as con
@@ -57,6 +57,15 @@ def event_subscription() -> dict[str, Any]:
 
 def parse_amount(text: str | int) -> Decimal:
     return Decimal(canonical_fixed(text))
+
+
+def display_decimals(value: str | int) -> int | None:
+    """Only request decimal places that a Xian balance can actually have."""
+    try:
+        places = int(value)
+    except (TypeError, ValueError):
+        return None
+    return places if 0 <= places <= MAX_LOWER_PRECISION else None
 
 
 def transfer_details(

@@ -7,7 +7,7 @@ from telegram.ext import CallbackContext, CommandHandler
 import constants as con
 from logging_setup import error_context
 from plugin import TGBFPlugin
-from transactions import error_text, trade_amount
+from transactions import display_decimals, error_text, trade_amount
 
 
 class Balance(TGBFPlugin):
@@ -41,7 +41,7 @@ class Balance(TGBFPlugin):
 
                 balance_str = self.format_balance(ticker, balance, decimals)
 
-                if ticker == 'XIAN':
+                if token[1] == 'currency':
                     balances = f'<code>{balance_str}</code>\n' + balances
                 else:
                     balances += f'<code>{balance_str}</code>\n'
@@ -54,8 +54,11 @@ class Balance(TGBFPlugin):
 
         await message.edit_text(balances)
 
-    # TODO: Remove decimals if not present etc
     def format_balance(self, ticker: str, balance: Any, decimals: int):
         # Token symbols come from on-chain metadata and are rendered as HTML text.
         # SDK balances are ContractingDecimal, which has no fixed-point format.
-        return f"{html.escape(str(ticker))}: {trade_amount(balance):.{decimals}f}"
+        amount = trade_amount(balance)
+        places = display_decimals(decimals)
+        # Older token lists could store an invalid precision. Show the exact value.
+        text = f"{amount:f}" if places is None else f"{amount:.{places}f}"
+        return f"{html.escape(str(ticker))}: {text}"

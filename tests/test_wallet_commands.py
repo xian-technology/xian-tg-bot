@@ -59,6 +59,19 @@ async def test_balances_list_xian_first_with_each_tokens_decimals() -> None:
     edit.assert_awaited_once_with("<code>XIAN: 5.0000</code>\n<code>A&lt;B: 1.24</code>\n<code>C: 8</code>\n")
 
 
+async def test_native_balance_comes_first_even_when_a_different_token_uses_xian() -> None:
+    tokens = [(1, "con_other", "XIAN", 0), (1, "currency", "native", 2)]
+    _, edit = await balance(tokens, {"con_other": 99, "currency": 3})
+    edit.assert_awaited_once_with("<code>native: 3.00</code>\n<code>XIAN: 99</code>\n")
+
+
+@pytest.mark.parametrize("old_precision", [-1, 200])
+async def test_bad_saved_precision_still_shows_the_exact_balance(old_precision: int) -> None:
+    tokens = [(1, "currency", "XIAN", old_precision)]
+    _, edit = await balance(tokens, {"currency": Decimal("0.000000000000000000000000000001")})
+    edit.assert_awaited_once_with("<code>XIAN: 0.000000000000000000000000000001</code>\n")
+
+
 async def test_balance_lookup_failure_is_reported_and_notified() -> None:
     plugin, edit = await balance([(1, "con_abc", "ABC", 2)], {"con_abc": RuntimeError("node <down>")})
     edit.assert_awaited_once_with("‼ node &lt;down&gt;")
