@@ -145,3 +145,27 @@ async def test_token_catalog_visits_all_cursor_pages(
         ("get_all_tokens.gql", {"after": None}),
         ("get_all_tokens.gql", {"after": "second"}),
     ]
+
+
+@pytest.mark.parametrize(
+    "cursor,more",
+    [("first", True), ("second", True), ("", True), (7, True), ("third", 0), ("third", "false")],
+)
+async def test_token_catalog_stops_before_revisiting_a_cursor(cursor: object, more: object) -> None:
+    from graphql_paging import connection_nodes
+
+    pages = [("first", True), ("second", True), (cursor, more)]
+
+    async def fetch(query: str, variables: dict[str, Any]) -> dict[str, Any]:
+        token, has_next = pages.pop(0)
+        connection = {
+            "pageInfo": {"hasNextPage": has_next, "endCursor": token},
+            "nodes": [{"name": token}],
+        }
+        return {"data": {"allContracts": connection}}
+
+    received = []
+    with pytest.raises(ValueError, match="cursor"):
+        async for node in connection_nodes(fetch, "catalog", "allContracts"):
+            received.append(node["name"])
+    assert received == ["first", "second"]

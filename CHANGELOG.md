@@ -8,6 +8,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-tg-bot/
 
 ### Fixed
 
+- Token imports and DEX pair discovery stop on a repeated GraphQL cursor
+  before processing the same page again.
 - `/tokens` refuses invalid ticker and precision settings. `/balance` still
   works with a bad saved precision and lists the native currency first
   even after a ticker change. Tokens without a text symbol are skipped.
