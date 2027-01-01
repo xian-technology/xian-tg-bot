@@ -40,8 +40,15 @@ have nothing to set up.
 
 An old wallet row stays in the database. If the network lists its address for
 an upgrade, the bot keeps the address and registers new keys for it at the first
-spend. The address pays the fee from its own balance. Every other user with an
-old wallet gets a new address.
+spend. Every other user with an old wallet gets a new address.
+
+On a free metered network an upgrade needs no XIAN. On a paid network the
+address must cover the upgrade plus the next call’s full chi budget, including
+the signing margin. For a direct XIAN transfer the bot includes the transfer
+amount in that check. Before sending the upgrade it verifies the fee policy
+from the simulation or reads it from committed state. Missing policy data
+stops the upgrade. The bot checks the call again after enrollment, since its
+execution cost or the chain state can change.
 
 The network closes this upgrade one day. After that nobody can move what is left
 at an old address, so send `/accounts upgrade` to the bot before. It upgrades the

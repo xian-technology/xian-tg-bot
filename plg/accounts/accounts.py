@@ -34,7 +34,7 @@ class Accounts(TGBFPlugin):
             return
         await update.message.reply_text(
             f"{len(waiting)} old addresses of users can be upgraded for now. "
-            f"Each pays the fee itself: <code>/{self.handle} upgrade</code>")
+            f"Any fee comes from that address. Use <code>/{self.handle} upgrade</code>")
 
     async def _waiting(self, network: XianAsync) -> list[int]:
         """Users whose old address is listed and has no new keys yet, also those who never come back"""

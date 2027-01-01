@@ -87,6 +87,8 @@ async def simulate(text: str, args: list[str], response: Any) -> tuple[Any, Any,
     plugin._cfg = config({})
     callback = await command_of(plugin)
     plugin.get_info = AsyncMock(return_value="usage")
+    paid = {"tx_fee_mode": "paid_metered", "max_tx_chi": 1000, "chi_rate": 500}
+    plugin.get_xian = AsyncMock(return_value=SimpleNamespace(get_fee_policy=AsyncMock(return_value=paid)))
     calls: list[Any] = []
 
     async def simulate_tx_async(node: str, payload: dict, vm_profile: str) -> Any:
@@ -128,8 +130,33 @@ async def test_simulate_reports_result_chi_and_state() -> None:
     text = edit.await_args.args[0]
     assert "Success:\n<pre>True</pre>" in text
     assert "Chi used:\n<pre>12</pre>" in text
+    assert "0.024 XIAN" in text
     assert "Returned result:\n<pre>&lt;ok&gt;</pre>" in text
     assert "State changes:\n<pre>[{&#x27;key&#x27;: &#x27;k&#x27;, &#x27;value&#x27;: &#x27;v&#x27;}]</pre>" in text
+
+
+async def test_simulate_shows_the_quoted_fee_even_on_a_failed_call() -> None:
+    payload = '{"contract": "con_x"}'
+    reply: dict[str, Any] = {"status": 1, "result": "refused", "chi_used": 123, "state": [],
+             "tx_fee_mode": "free_metered", "chi_rate": "300", "max_tx_chi": 1000, "estimated_fee": "0"}
+    _, _, edit = await simulate(f"/simulate {payload}", [payload], reply)
+    assert "0 XIAN" in edit.await_args.args[0]
+    assert "free_metered" in edit.await_args.args[0]
+
+
+async def test_simulate_refusal_does_not_infer_a_free_chain() -> None:
+    payload = '{"contract": "con_x"}'
+    reply: dict[str, Any] = {"status": 1, "result": "refused", "chi_used": 0, "state": []}
+    _, _, edit = await simulate(f"/simulate {payload}", [payload], reply)
+    assert "Unavailable" in edit.await_args.args[0]
+    assert "0 XIAN" not in edit.await_args.args[0]
+
+
+async def test_partial_fee_quote_is_not_displayed_as_free() -> None:
+    payload = '{"contract": "con_x"}'
+    reply: dict[str, Any] = {"status": 0, "result": None, "chi_used": 3, "state": [], "estimated_fee": "0"}
+    _, _, edit = await simulate(f"/simulate {payload}", [payload], reply)
+    assert "Invalid chi rate" in edit.await_args.args[0]
 
 
 async def test_simulate_escapes_state_changes() -> None:

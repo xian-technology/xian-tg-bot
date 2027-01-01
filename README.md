@@ -180,6 +180,9 @@ confirmed, and logs and their retention.
 - **Async first.** Handlers, jobs and storage are coroutines, on `asyncio` and `aiosqlite`.
 - **One process.** Plugins can serve FastAPI routes through `WebAppWrapper`, beside
   Telegram. Run only one bot per data directory.
+- **Fee checks.** `/simulate` displays the estimated execution fee in XIAN
+  alongside the chi used. The bot checks the full signed budget before
+  [upgrading an old address](docs/OPERATIONS.md#old-addresses).
 - **Success means finalized.** A transaction command reports success only after a finalized
   receipt. If confirmation fails, check the transaction hash in the explorer before
   trying again. The chat shows the failure type and keeps the node URL private.

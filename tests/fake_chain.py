@@ -34,6 +34,9 @@ def plain(value: Decimal) -> str:
 class Chain:
     def __init__(self, policy: dict | None = POLICY) -> None:
         self.policy = policy
+        self.fee_mode: str | None = "paid_metered"
+        self.quote_fees = False
+        self.max_tx_chi = 200_000
         self.network = CHAIN_ID
         self.synced = True
         self.down = False
@@ -81,13 +84,21 @@ class Chain:
             "_accounts.legacy": True if rest in self.legacy else None,
             "currency.balances": self.balances.get(rest),
             "chi_cost.S": RATE,
+            "__fee_policy": None if self.fee_mode is None else {
+                "tx_fee_mode": self.fee_mode,
+                "max_tx_chi": self.max_tx_chi,
+                "max_block_chi": 3_000_000,
+            },
         }.get(name)
 
     async def abci_query_async(self, node_url: str, path: str, **_: Any) -> dict:
         self._up()
         if path.startswith("/get_next_nonce/"):
             return self._answer(self.nonces.get(path.rpartition("/")[2], -1) + 1)
-        return self._answer(self._state(path.removeprefix("/get/")))
+        key = path.removeprefix("/get/")
+        data = self._answer(self._state(key))
+        data["result"]["response"].update(key=tr.b64encode(key.encode()).decode(), height="9")
+        return data
 
     @staticmethod
     def _answer(value: Any) -> dict:
@@ -101,14 +112,21 @@ class Chain:
         encoded = tr.b64encode(text.encode()).decode()
         return {"result": {"response": {"code": 0, "value": encoded, "info": kind}}}
 
+    def _fee(self, chi: int) -> Decimal:
+        return Decimal(0) if self.fee_mode == "free_metered" else Decimal(chi) / RATE
+
     async def simulate_tx_async(self, node_url: str, payload: dict, **_: Any) -> dict:
         self._up()
         chi, sender = 324, payload["sender"]
         if payload["function"] == "transfer":
-            free = self.balances.get(sender, Decimal(0)) - Decimal(chi) / RATE
+            free = self.balances.get(sender, Decimal(0)) - self._fee(chi)
             if number(payload["kwargs"]["amount"]) > free:
                 return {"status": 1, "result": "AssertionError('Not enough coins to send.')", "chi_used": chi, "state": []}
-        return {"status": 0, "result": None, "chi_used": chi, "state": []}
+        reply: dict[str, Any] = {"status": 0, "result": None, "chi_used": chi, "state": []}
+        if self.quote_fees:
+            reply.update(tx_fee_mode=self.fee_mode, max_tx_chi=self.max_tx_chi, chi_rate=str(RATE),
+                         estimated_fee=plain(self._fee(chi)))
+        return reply
 
     async def broadcast_tx_wait_async(self, node_url: str, tx: Any, **_: Any) -> dict:
         self._up()
@@ -143,7 +161,7 @@ class Chain:
             return "Wrong chain"
         if payload["nonce"] <= self.nonces.get(sender, -1):
             return "Transaction nonce is invalid"
-        if self.balances.get(sender, Decimal(0)) < Decimal(payload["chi_supplied"]) / RATE:
+        if self.balances.get(sender, Decimal(0)) < self._fee(payload["chi_supplied"]):
             return "Transaction sender has too few chi for this transaction"
         if payload["contract"] == "_accounts":
             return self._invalid_transition(payload)
@@ -182,7 +200,7 @@ class Chain:
                 continue  # evicted without a receipt
             sender, kwargs = payload["sender"], payload["kwargs"]
             self.nonces[sender] = payload["nonce"]
-            self.balances[sender] -= Decimal(payload["chi_supplied"]) / RATE
+            self.balances[sender] -= self._fee(payload["chi_supplied"])
             if prepared.submitted_bytes.startswith(OPENING_TAG):
                 self.records[sender] = parse_opening(prepared.submitted_bytes)[0].to_dict()
             success = True

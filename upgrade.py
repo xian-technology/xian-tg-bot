@@ -8,14 +8,18 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping
-from decimal import Decimal
-from fractions import Fraction
-from math import ceil
+from decimal import Decimal, localcontext
 from typing import Any
 
-from xian_py import XianAsync
+from xian_py import (
+    FeePolicy,
+    XianAsync,
+    chi_to_supply,
+    execution_fee,
+    fee_policy_from_simulation,
+    fee_reservation,
+)
 from xian_py import transaction as tr
-from xian_py.chi import chi_to_supply
 from xian_py.exception import TransportError
 
 import constants as con
@@ -45,10 +49,21 @@ def plain(amount: Decimal) -> str:
     return text.rstrip("0").rstrip(".") if "." in text else text
 
 
-def xian(chi: int, rate: Any) -> Decimal:
-    """What this much chi costs, rounded up at the eighth place."""
-    units = ceil(Fraction(chi) * 10**8 / Fraction(str(rate)))
-    return Decimal(units).scaleb(-8)
+def upgrade_fee(chi: int, policy: FeePolicy, balance: Decimal, first_spend: Decimal) -> Decimal:
+    """Check admission for both submissions before spending anything on enrollment."""
+    required = fee_reservation(chi, policy)
+    fee = execution_fee(chi, policy)
+    with localcontext() as context:
+        context.prec = 100  # Keep all 30 fractional digits even on large balances.
+        if balance < required:
+            raise AccountError(
+                f"Upgrading your old address needs {plain(required)} XIAN, and {plain(balance)} XIAN are there. "
+                f"Send {plain(required - balance)} XIAN to your address, then try again.")
+        if balance < fee + first_spend:
+            raise AccountError(
+                f"Upgrading and sending this transaction needs {plain(fee + first_spend)} XIAN. "
+                f"You have {plain(balance)} XIAN.")
+    return fee
 
 
 class Upgrade:
@@ -65,14 +80,9 @@ class Upgrade:
         await require_synced(self.client, self.client.chain_id)
         policy = await self.client.get_state("_accounts", "policy")
         chi: int = policy["transition_chi"]
-        rate = await self.client.get_state("chi_cost", "S", "value")
-        balance = Decimal(trade_amount(await self.client.get_balance(self.address)))
-        await self._check_call(balance, rate)
-        fee = xian(chi, rate)
-        if balance < fee:
-            raise AccountError(
-                f"Upgrading your old address costs {plain(fee)} XIAN, and {plain(balance)} XIAN are there. "
-                f"Send {plain(fee - balance)} XIAN to your address, then try again.")
+        balance = trade_amount(await self.client.get_balance(self.address))
+        fees, first_spend = await self._check_call(balance)
+        fee = upgrade_fee(chi, fees, balance, first_spend)
         nonce = await tr.get_nonce_async(self.client.node_url, self.address, session=self.client.session)
         if nonce and not await has_new_keys(self.client):
             # Only an upgrade can use a nonce here. It took its fee and failed.
@@ -87,16 +97,24 @@ class Upgrade:
             raise RefusedError(PENDING, f"The network refuses to upgrade {self.address}: {refusal}")
         raise AccountError(PENDING)
 
-    async def _check_call(self, balance: Decimal, rate: Any) -> None:
-        """Nobody pays for an upgrade if the first call would then fail."""
+    async def _check_call(self, balance: Decimal) -> tuple[FeePolicy, Decimal]:
+        """Reserve the call's supplied chi and any direct native transfer."""
         if self.call is None:
-            return
+            return await self.client.get_fee_policy(), Decimal(0)
         estimate = await self.client.estimate_chi(*self.call)
-        if estimate["simulation"]["status"] != 0:
-            raise AccountError(str(estimate["simulation"]["result"]))
-        cost = xian(chi_to_supply(estimate["estimated"], *self.call[:2]), rate)
+        simulation = estimate["simulation"]
+        if simulation["status"] != 0:
+            raise AccountError(str(simulation["result"]))
+        policy = fee_policy_from_simulation(simulation) or await self.client.get_fee_policy()
+        supplied = chi_to_supply(estimate["estimated"], *self.call[:2], max_tx_chi=policy["max_tx_chi"])
+        cost = fee_reservation(supplied, policy)
         if balance < cost:
             raise AccountError(f"The fee of this transaction is {plain(cost)} XIAN. You have {plain(balance)} XIAN.")
+        if self.call[:2] == ("currency", "transfer"):
+            with localcontext() as context:
+                context.prec = 100
+                cost += trade_amount(self.call[2]["amount"])
+        return policy, cost
 
     async def _broadcast(self, transaction: tr.PreparedTransaction) -> str | None:
         """Why the node refused it, or None if it may be on its way."""

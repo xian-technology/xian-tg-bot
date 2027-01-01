@@ -4,6 +4,7 @@ from decimal import Decimal
 
 from telegram import Update
 from telegram.ext import CallbackContext, CommandHandler
+from xian_py import execution_fee, fee_policy_from_simulation
 from xian_py.transaction import simulate_tx_async
 
 import constants as con
@@ -52,6 +53,7 @@ class Simulate(TGBFPlugin):
         try:
             # Simulate transaction
             simulate = await simulate_tx_async(node_url, payload, vm_profile="xian_vm_v2")
+            fee = await self._estimated_fee(simulate)
             self.log.bind(**transaction_context(simulate)).debug("Transaction response received")
         except Exception as e:
             self.log.bind(**error_context(e), handler='simulate_callback').error('Simulate callback failed')
@@ -67,7 +69,18 @@ class Simulate(TGBFPlugin):
         msg = (f'<b>Result of tx simulation</b>\n\n'
                f'Success:\n<pre>{status}</pre>\n\n'
                f'Chi used:\n<pre>{chi}</pre>\n\n'
+               f'Estimated fee:\n<pre>{fee}</pre>\n\n'
                f'Returned result:\n<pre>{html.escape(str(result))}</pre>\n\n'
                f'State changes:\n<pre>{html.escape(str(state))}</pre>\n\n')
 
         await message.edit_text(msg)
+
+    async def _estimated_fee(self, simulation: dict) -> str:
+        policy = fee_policy_from_simulation(simulation)
+        if policy is None:
+            if not simulation["chi_used"]:
+                return "Unavailable"
+            client = await self.get_xian()
+            policy = await client.get_fee_policy()
+        fee = execution_fee(simulation["chi_used"], policy)
+        return f"{fee:f} XIAN ({policy['tx_fee_mode']})"

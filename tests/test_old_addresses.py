@@ -7,8 +7,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from xian_py import FeePolicy
 from xian_py.account import AccountWallet
-from xian_py.exception import TransportError
+from xian_py.exception import AbciError, TransactionError, TransportError
 
 import constants
 import upgrade
@@ -50,6 +51,60 @@ async def test_a_listed_address_stays_and_pays_for_itself(world: World, old: str
     assert world.replies == [upgrade.NOTICE.format("8.192")]
     await world.start()
     assert await world.address(7) == old
+
+
+@pytest.mark.parametrize("quoted", [True, False])
+async def test_free_upgrade_and_exact_balance_transfer(world: World, old: str, quoted: bool) -> None:
+    world.chain.fee_mode = "free_metered"
+    world.chain.quote_fees = quoted
+    world.chain.balances[old] = Decimal(1)
+    assert (await world.send(7))[0]
+    assert [tx["chi_supplied"] for tx in world.chain.executed] == [4096, 326]
+    assert world.chain.balances[old] == 0
+    assert world.replies == [upgrade.NOTICE.format("0")]
+
+
+async def test_operator_can_upgrade_without_cash_on_free_chains(world: World, old: str) -> None:
+    world.chain.fee_mode = "free_metered"
+    world.chain.balances[old] = Decimal(0)
+    client = await world.accounts.get_xian(wallet=await world.accounts.get_wallet(7))
+    await world.accounts.upgrade_address(client, None)
+    assert [tx["function"] for tx in world.chain.sent] == ["enroll"]
+
+
+async def test_missing_fee_data_cannot_authorize_a_paid_upgrade(world: World, old: str) -> None:
+    world.chain.fee_mode = None
+    with pytest.raises(AbciError):
+        await world.send(7)
+    assert world.chain.sent == [] and world.replies == []
+
+
+async def test_transition_budget_must_fit_the_governed_cap(world: World, old: str) -> None:
+    world.chain.max_tx_chi = 4095
+    with pytest.raises(TransactionError):
+        await world.send(7)
+    assert world.chain.sent == [] and world.replies == []
+
+
+async def test_upgrade_cannot_consume_the_first_transfers_margin(world: World, old: str) -> None:
+    # 4096 for enrollment, 324 simulated + 2 supplied as margin, 500 chi/XIAN.
+    world.chain.quote_fees = True
+    world.chain.balances[old] = Decimal("9.843999999999999999999999999999")
+    with pytest.raises(AccountError, match="9.844 XIAN"):
+        await world.send(7)
+    assert world.chain.sent == [] and world.replies == []
+    world.chain.balances[old] = Decimal("9.844")
+    assert (await world.send(7))[0]
+    assert world.chain.balances[old] == 0
+
+
+def test_transition_charge_and_admission_use_distinct_rounding() -> None:
+    paid: FeePolicy = {"tx_fee_mode": "paid_metered", "chi_rate": 3, "max_tx_chi": 10_000}
+    charge = Decimal("1365." + "3" * 30)
+    with pytest.raises(AccountError, match="Upgrading your old address needs"):
+        upgrade.upgrade_fee(4096, paid, charge, Decimal(0))
+    sufficient = Decimal("1365." + "3" * 29 + "4")
+    assert upgrade.upgrade_fee(4096, paid, sufficient, Decimal(0)) == charge
 
 
 async def test_many_commands_at_once_upgrade_once(world: World, old: str) -> None:
