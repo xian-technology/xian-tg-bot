@@ -6,11 +6,17 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-tg-bot/
 
 ## Unreleased
 
+## 0.4.0 - 2027-01-01
+
+### Added
+
+- `/simulate` shows the estimated fee in XIAN and the network's fee mode.
+
 ### Fixed
 
 - Old addresses can enroll and spend without fees on free metered networks.
   On paid networks the bot checks both enrollment and the first call’s
-  budget before taking a fee. `/simulate` shows the estimated fee in XIAN.
+  budget before taking a fee.
 - A failed receipt lookup no longer shows the operator's RPC URL in chat.
   The reply keeps the transaction hash so the user can check it before retrying.
 - Token imports and DEX pair discovery stop on a repeated GraphQL cursor
